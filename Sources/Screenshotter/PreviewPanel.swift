@@ -1,0 +1,211 @@
+import AppKit
+import ScreenshotterCore
+
+/// Actions a preview asks its owner to perform.
+@MainActor
+protocol PreviewPanelDelegate: AnyObject {
+    func previewDidRequestClose(_ panel: PreviewPanel)
+    func previewDidRequestSave(_ panel: PreviewPanel)
+    func previewDidRequestCopy(_ panel: PreviewPanel)
+    func previewDidFinishDrag(_ panel: PreviewPanel)
+}
+
+/// Floating, non-activating window that shows one capture.
+///
+/// It never activates the app, so the frontmost app keeps focus. Clicking it makes it key
+/// so that Esc and ⌘C work.
+@MainActor
+final class PreviewPanel: NSPanel {
+    let fileURL: URL
+    weak var previewDelegate: PreviewPanelDelegate?
+    private var autoCloseTimer: Timer?
+
+    static let maxThumb = NSSize(width: 260, height: 170)
+
+    init(fileURL: URL, image: NSImage) {
+        self.fileURL = fileURL
+        let thumb = Self.thumbSize(for: image.size)
+        super.init(
+            contentRect: NSRect(origin: .zero, size: thumb),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        isFloatingPanel = true
+        level = .floating
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = true
+        isReleasedWhenClosed = false
+
+        let content = PreviewContentView(frame: NSRect(origin: .zero, size: thumb), image: image, fileURL: fileURL)
+        content.panel = self
+        contentView = content
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    static func thumbSize(for size: NSSize) -> NSSize {
+        guard size.width > 0, size.height > 0 else { return maxThumb }
+        let scale = min(maxThumb.width / size.width, maxThumb.height / size.height, 1)
+        return NSSize(width: max(120, (size.width * scale).rounded()), height: max(80, (size.height * scale).rounded()))
+    }
+
+    func startAutoClose(after seconds: Int) {
+        autoCloseTimer?.invalidate()
+        guard seconds > 0 else { return }
+        autoCloseTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(seconds), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.previewDelegate?.previewDidRequestClose(self)
+            }
+        }
+    }
+
+    func cancelAutoClose() {
+        autoCloseTimer?.invalidate()
+        autoCloseTimer = nil
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 53 { // Esc
+            previewDelegate?.previewDidRequestClose(self)
+        } else if mods == .command, event.charactersIgnoringModifiers == "c" {
+            previewDelegate?.previewDidRequestCopy(self)
+        } else if mods == .command, event.charactersIgnoringModifiers == "s" {
+            previewDelegate?.previewDidRequestSave(self)
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
+
+/// Thumbnail plus hover buttons. Dragging the thumbnail drags the file.
+@MainActor
+final class PreviewContentView: NSView, NSDraggingSource {
+    weak var panel: PreviewPanel?
+    private let image: NSImage
+    private let fileURL: URL
+    private let imageView = NSImageView()
+    private let buttons = NSStackView()
+    private var mouseDownPoint: NSPoint?
+
+    init(frame: NSRect, image: NSImage, fileURL: URL) {
+        self.image = image
+        self.fileURL = fileURL
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+
+        imageView.image = image
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.frame = bounds
+        imageView.autoresizingMask = [.width, .height]
+        imageView.unregisterDraggedTypes()
+        addSubview(imageView)
+
+        buttons.orientation = .horizontal
+        buttons.spacing = 6
+        buttons.addArrangedSubview(makeButton("doc.on.doc", tip: "Copy (⌘C)", action: #selector(copyTapped)))
+        buttons.addArrangedSubview(makeButton("square.and.arrow.down", tip: "Save (⌘S)", action: #selector(saveTapped)))
+        buttons.addArrangedSubview(makeButton("xmark", tip: "Close (Esc)", action: #selector(closeTapped)))
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        buttons.isHidden = true
+        addSubview(buttons)
+        NSLayoutConstraint.activate([
+            buttons.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+        ])
+
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        toolTip = "Drag into any app. Double-click to open."
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func makeButton(_ symbol: String, tip: String, action: Selector) -> NSButton {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage()
+        let button = NSButton(image: image, target: self, action: action)
+        button.bezelStyle = .circular
+        button.toolTip = tip
+        button.controlSize = .small
+        return button
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        buttons.isHidden = false
+        panel?.cancelAutoClose()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        buttons.isHidden = true
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownPoint = event.locationInWindow
+        panel?.makeKey()
+        if event.clickCount == 2 {
+            NSWorkspace.shared.open(fileURL)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = mouseDownPoint else { return }
+        let p = event.locationInWindow
+        guard hypot(p.x - start.x, p.y - start.y) > 3 else { return }
+        mouseDownPoint = nil
+
+        // A plain file URL, like a drag from Finder: terminals get the path, Slack, Mail
+        // and browsers get an attachment. A file promise would not give terminals a path.
+        let item = NSDraggingItem(pasteboardWriter: fileURL as NSURL)
+        item.setDraggingFrame(bounds, contents: image)
+        let session = beginDraggingSession(with: [item], event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true
+    }
+
+    nonisolated func draggingSession(
+        _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+        context == .outsideApplication ? [.copy, .generic] : []
+    }
+
+    nonisolated func draggingSession(
+        _ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation
+    ) {
+        guard operation != [] else { return }
+        MainActor.assumeIsolated {
+            guard let panel else { return }
+            panel.previewDelegate?.previewDidFinishDrag(panel)
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Copy", action: #selector(copyTapped), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Save", action: #selector(saveTapped), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Show in Finder", action: #selector(revealTapped), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open", action: #selector(openTapped), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Copy Path", action: #selector(copyPathTapped), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Close", action: #selector(closeTapped), keyEquivalent: "").target = self
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    @objc private func copyTapped() { if let panel { panel.previewDelegate?.previewDidRequestCopy(panel) } }
+    @objc private func saveTapped() { if let panel { panel.previewDelegate?.previewDidRequestSave(panel) } }
+    @objc private func closeTapped() { if let panel { panel.previewDelegate?.previewDidRequestClose(panel) } }
+    @objc private func revealTapped() { NSWorkspace.shared.activateFileViewerSelecting([fileURL]) }
+    @objc private func openTapped() { NSWorkspace.shared.open(fileURL) }
+    @objc private func copyPathTapped() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(fileURL.path, forType: .string)
+    }
+}

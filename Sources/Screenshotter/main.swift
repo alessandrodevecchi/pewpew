@@ -1,7 +1,11 @@
 import AppKit
-import ScreenshotterCore
 
-// Placeholder entry point. The menu bar app, capture and floating preview come in
-// phase 3 of docs/plan.md, after the validation spikes in phase 2.
-let store = CaptureStore.standard(bundleIdentifier: "dev.screenshotter.app")
-print("Captures directory: \(store.directory.path)")
+// Menu bar app: no Dock icon (LSUIElement in Info.plist, accessory policy here for
+// `swift run`).
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
+}

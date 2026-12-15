@@ -4,7 +4,7 @@ Screenshotter (working name) is a macOS menu bar app that takes a screenshot and
 
 ## Core: capture and drag out (v0.1)
 
-**Capture.** A global hotkey (default `⌃⇧⌘4`, configurable) starts area selection on every display. `Esc` cancels. Space switches to window capture. Capture uses ScreenCaptureKit (`SCScreenshotManager`) and needs the Screen Recording permission.
+**Capture.** A global hotkey (default `⌥⇧⌘4` for area and `⌥⇧⌘5` for window, configurable) starts area selection on every display. `Esc` cancels. Space switches to window capture. Capture uses ScreenCaptureKit (`SCScreenshotManager`) and needs the Screen Recording permission.
 
 **Temporary file.** The PNG is written to `~/Library/Caches/<bundle id>/captures/` before the preview appears, so every drag, copy or send refers to a real file. The app is not sandboxed, so this path is readable from Herdr terminals (see research.md). Captures older than 7 days (configurable) are deleted on launch and once a day. Saved copies are never deleted.
 

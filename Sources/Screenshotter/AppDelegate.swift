@@ -1,0 +1,164 @@
+import AppKit
+import ScreenshotterCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let settingsStore = SettingsStore()
+    private var settings = Settings.default
+    private lazy var store = CaptureStore.standard(
+        bundleIdentifier: Bundle.main.bundleIdentifier ?? "dev.screenshotter.app")
+    private lazy var previews = PreviewManager(settings: { [unowned self] in self.settings })
+    private var statusItem: NSStatusItem!
+    private var areaHotkey: GlobalHotkey!
+    private var windowHotkey: GlobalHotkey!
+    private var settingsWindow: SettingsWindowController?
+    private var hotkeyProblems: [String] = []
+    private var cleanupTimer: Timer?
+    private var capturing = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        settings = settingsStore.load()
+        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Screenshotter")
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+
+        areaHotkey = GlobalHotkey(id: 1) { [weak self] in self?.capture(.area) }
+        windowHotkey = GlobalHotkey(id: 2) { [weak self] in self?.capture(.window) }
+        registerHotkeys()
+
+        cleanUp()
+        cleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cleanUp() }
+        }
+    }
+
+    // MARK: Menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let area = menu.addItem(withTitle: "Capture Area  \(settings.areaHotkey.displayString)", action: #selector(captureArea), keyEquivalent: "")
+        area.target = self
+        let window = menu.addItem(withTitle: "Capture Window  \(settings.windowHotkey.displayString)", action: #selector(captureWindow), keyEquivalent: "")
+        window.target = self
+
+        if !hotkeyProblems.isEmpty {
+            let warning = menu.addItem(withTitle: "Shortcut unavailable: \(hotkeyProblems.joined(separator: ", "))", action: #selector(openSettings), keyEquivalent: "")
+            warning.target = self
+        }
+
+        menu.addItem(.separator())
+        let recent = recentCaptures(limit: 5)
+        if !recent.isEmpty {
+            menu.addItem(withTitle: "Recent", action: nil, keyEquivalent: "").isEnabled = false
+            for url in recent {
+                let item = menu.addItem(withTitle: url.deletingPathExtension().lastPathComponent, action: #selector(reopenCapture(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = url
+                item.indentationLevel = 1
+            }
+            menu.addItem(.separator())
+        }
+        menu.addItem(withTitle: "Open Captures Folder", action: #selector(openCapturesFolder), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open Save Folder", action: #selector(openSaveFolder), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Quit Screenshotter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    // MARK: Capture
+
+    @objc private func captureArea() { capture(.area) }
+    @objc private func captureWindow() { capture(.window) }
+
+    private func capture(_ mode: CaptureMode) {
+        guard !capturing else { return }
+        capturing = true
+        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        let url = store.newCaptureURL()
+        Capturer.capture(mode, to: url, playSound: settings.playSound) { [weak self] result in
+            guard let self else { return }
+            self.capturing = false
+            if let result { self.previews.show(result) }
+        }
+    }
+
+    @objc private func reopenCapture(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL { previews.show(url) }
+    }
+
+    private func recentCaptures(limit: Int) -> [URL] {
+        let items = (try? FileManager.default.contentsOfDirectory(
+            at: store.directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+        return items
+            .filter { $0.pathExtension.lowercased() == "png" }
+            .sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return da > db
+            }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    // MARK: Folders and settings
+
+    @objc private func openCapturesFolder() { NSWorkspace.shared.open(store.directory) }
+
+    @objc private func openSaveFolder() {
+        let folder = settings.saveFolderURL()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+
+    @objc private func openSettings() {
+        if settingsWindow == nil {
+            settingsWindow = SettingsWindowController(settings: settings) { [weak self] new in
+                self?.apply(new)
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.showWindow(nil)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
+        updateSettingsStatus()
+    }
+
+    private func apply(_ new: Settings) {
+        let hotkeysChanged = new.areaHotkey != settings.areaHotkey || new.windowHotkey != settings.windowHotkey
+        let cornerChanged = new.previewCorner != settings.previewCorner
+        settings = new
+        settingsStore.save(new)
+        if hotkeysChanged { registerHotkeys() }
+        if cornerChanged { previews.relayout() }
+        updateSettingsStatus()
+    }
+
+    private func registerHotkeys() {
+        hotkeyProblems = []
+        if settings.areaHotkey == settings.windowHotkey {
+            hotkeyProblems.append("\(settings.windowHotkey.displayString) used twice")
+            windowHotkey.unregister()
+            if !areaHotkey.register(settings.areaHotkey) { hotkeyProblems.append(settings.areaHotkey.displayString) }
+            return
+        }
+        if !areaHotkey.register(settings.areaHotkey) { hotkeyProblems.append(settings.areaHotkey.displayString) }
+        if !windowHotkey.register(settings.windowHotkey) { hotkeyProblems.append(settings.windowHotkey.displayString) }
+    }
+
+    private func updateSettingsStatus() {
+        let text = hotkeyProblems.isEmpty
+            ? "Unsaved captures are kept in \(store.directory.path)."
+            : "Shortcut unavailable, another app may use it: \(hotkeyProblems.joined(separator: ", "))."
+        settingsWindow?.showStatus(text)
+    }
+
+    private func cleanUp() {
+        guard let maxAge = settings.retentionInterval else { return }
+        for url in store.expiredCaptures(olderThan: maxAge) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+}

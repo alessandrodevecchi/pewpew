@@ -1,0 +1,218 @@
+import AppKit
+import ServiceManagement
+import ScreenshotterCore
+
+/// Button that records a shortcut: click it, then press the new combination.
+@MainActor
+final class HotkeyRecorderButton: NSButton {
+    var hotkey: Hotkey { didSet { refreshTitle() } }
+    var onChange: ((Hotkey) -> Void)?
+    private var monitor: Any?
+
+    init(hotkey: Hotkey) {
+        self.hotkey = hotkey
+        super.init(frame: .zero)
+        bezelStyle = .rounded
+        target = self
+        action = #selector(startRecording)
+        refreshTitle()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func refreshTitle() { title = hotkey.displayString }
+
+    @objc private func startRecording() {
+        guard monitor == nil else { return }
+        title = "Press keys… (Esc cancels)"
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Copy the plain values out: NSEvent is not Sendable.
+            let keyCode = event.keyCode
+            let mods = UInt(event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue)
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                self.handleRecorded(keyCode: keyCode, modifiers: mods)
+                return true
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    private func handleRecorded(keyCode: UInt16, modifiers: UInt) {
+        if keyCode == 53 { // Esc
+            stopRecording()
+            return
+        }
+        let candidate = Hotkey(keyCode: UInt32(keyCode), modifiers: modifiers)
+        if candidate.isValid {
+            hotkey = candidate
+            stopRecording()
+            onChange?(candidate)
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    private func stopRecording() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        refreshTitle()
+    }
+}
+
+/// Settings window built with AppKit only (SwiftUI macros are missing from the
+/// Command Line Tools toolchain).
+@MainActor
+final class SettingsWindowController: NSWindowController {
+    private var settings: Settings
+    private let onChange: (Settings) -> Void
+    private let folderLabel = NSTextField(labelWithString: "")
+    private let statusLabel = NSTextField(labelWithString: "")
+
+    init(settings: Settings, onChange: @escaping (Settings) -> Void) {
+        self.settings = settings
+        self.onChange = onChange
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 400),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "Screenshotter Settings"
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+        buildUI()
+        window.center()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func showStatus(_ text: String) { statusLabel.stringValue = text }
+
+    private func commit() { onChange(settings) }
+
+    private func buildUI() {
+        let area = HotkeyRecorderButton(hotkey: settings.areaHotkey)
+        area.onChange = { [weak self] key in self?.settings.areaHotkey = key; self?.commit() }
+        let window = HotkeyRecorderButton(hotkey: settings.windowHotkey)
+        window.onChange = { [weak self] key in self?.settings.windowHotkey = key; self?.commit() }
+
+        folderLabel.stringValue = settings.saveFolder
+        folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
+        let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseFolder))
+        let folderRow = NSStackView(views: [folderLabel, choose])
+
+        let retention = NSPopUpButton()
+        let retentionOptions = [(1, "1 day"), (3, "3 days"), (7, "7 days"), (30, "30 days"), (0, "Forever")]
+        retention.addItems(withTitles: retentionOptions.map(\.1))
+        retention.selectItem(at: retentionOptions.firstIndex { $0.0 == settings.retentionDays } ?? 2)
+        retention.target = self
+        retention.action = #selector(retentionChanged(_:))
+        retention.tag = 0
+
+        let corner = NSPopUpButton()
+        corner.addItems(withTitles: PreviewCorner.allCases.map(\.title))
+        corner.selectItem(at: PreviewCorner.allCases.firstIndex(of: settings.previewCorner) ?? 0)
+        corner.target = self
+        corner.action = #selector(cornerChanged(_:))
+
+        let autoClose = NSPopUpButton()
+        let autoCloseOptions = [(0, "Never"), (5, "After 5 seconds"), (10, "After 10 seconds"), (30, "After 30 seconds")]
+        autoClose.addItems(withTitles: autoCloseOptions.map(\.1))
+        autoClose.selectItem(at: autoCloseOptions.firstIndex { $0.0 == settings.autoCloseSeconds } ?? 0)
+        autoClose.target = self
+        autoClose.action = #selector(autoCloseChanged(_:))
+
+        let closeAfterDrag = NSButton(checkboxWithTitle: "Close the preview after dragging it", target: self, action: #selector(closeAfterDragChanged(_:)))
+        closeAfterDrag.state = settings.closeAfterDrag ? .on : .off
+        let sound = NSButton(checkboxWithTitle: "Play the capture sound", target: self, action: #selector(soundChanged(_:)))
+        sound.state = settings.playSound ? .on : .off
+        let login = NSButton(checkboxWithTitle: "Open at login", target: self, action: #selector(loginChanged(_:)))
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+
+        let grid = NSGridView(views: [
+            [NSTextField(labelWithString: "Capture area:"), area],
+            [NSTextField(labelWithString: "Capture window:"), window],
+            [NSTextField(labelWithString: "Save to:"), folderRow],
+            [NSTextField(labelWithString: "Keep unsaved captures:"), retention],
+            [NSTextField(labelWithString: "Show previews:"), corner],
+            [NSTextField(labelWithString: "Close previews:"), autoClose],
+            [NSGridCell.emptyContentView, closeAfterDrag],
+            [NSGridCell.emptyContentView, sound],
+            [NSGridCell.emptyContentView, login],
+        ])
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowSpacing = 12
+        grid.columnSpacing = 10
+
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.lineBreakMode = .byWordWrapping
+        statusLabel.maximumNumberOfLines = 3
+
+        let stack = NSStackView(views: [grid, statusLabel])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 16
+        stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        self.window?.contentView = content
+    }
+
+    @objc private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = settings.saveFolderURL()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        settings.saveFolder = url.path.hasPrefix(home) ? "~" + url.path.dropFirst(home.count) : url.path
+        folderLabel.stringValue = settings.saveFolder
+        commit()
+    }
+
+    @objc private func retentionChanged(_ sender: NSPopUpButton) {
+        settings.retentionDays = [1, 3, 7, 30, 0][sender.indexOfSelectedItem]
+        commit()
+    }
+
+    @objc private func cornerChanged(_ sender: NSPopUpButton) {
+        settings.previewCorner = PreviewCorner.allCases[sender.indexOfSelectedItem]
+        commit()
+    }
+
+    @objc private func autoCloseChanged(_ sender: NSPopUpButton) {
+        settings.autoCloseSeconds = [0, 5, 10, 30][sender.indexOfSelectedItem]
+        commit()
+    }
+
+    @objc private func closeAfterDragChanged(_ sender: NSButton) {
+        settings.closeAfterDrag = sender.state == .on
+        commit()
+    }
+
+    @objc private func soundChanged(_ sender: NSButton) {
+        settings.playSound = sender.state == .on
+        commit()
+    }
+
+    @objc private func loginChanged(_ sender: NSButton) {
+        do {
+            if sender.state == .on {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            sender.state = SMAppService.mainApp.status == .enabled ? .on : .off
+            showStatus("Open at login failed: \(error.localizedDescription)")
+        }
+    }
+}
