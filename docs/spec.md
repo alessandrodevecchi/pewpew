@@ -4,13 +4,13 @@ Screenshotter (working name) is a macOS menu bar app that takes a screenshot and
 
 ## Core: capture and drag out (v0.1)
 
-**Capture.** A global hotkey (default `⌥⇧⌘4` for area and `⌥⇧⌘5` for window, configurable) starts area selection on every display. `Esc` cancels. Space switches to window capture. Capture uses ScreenCaptureKit (`SCScreenshotManager`) and needs the Screen Recording permission.
+**Capture.** A global hotkey (default `⌥⇧⌘4` for area and `⌥⇧⌘5` for window, configurable) starts area selection on every display. `Esc` cancels. Space switches to window capture. v0.1 runs the system `screencapture -i` tool, which provides the native selection on every display; a custom ScreenCaptureKit overlay replaces it only if measurements show it is too slow. Capture needs the Screen Recording permission.
 
 **Temporary file.** The PNG is written to `~/Library/Caches/<bundle id>/captures/` before the preview appears, so every drag, copy or send refers to a real file. The app is not sandboxed, so this path is readable from Herdr terminals (see research.md). Captures older than 7 days (configurable) are deleted on launch and once a day. Saved copies are never deleted.
 
 **Floating preview.** A non-activating panel appears in a corner of the display where the capture was taken. It does not steal focus from the current app. Several captures stack. Each preview offers:
 
-- drag out: the drag carries the file URL plus PNG data, so terminals receive the path and Slack, Mail and browsers receive an attachment;
+- drag out: the drag carries a plain file URL, like a drag from Finder, so terminals receive the path and Slack, Mail and browsers receive an attachment (Snapzy and Capso do the same);
 - copy (`⌘C`): puts PNG data and the file URL on the clipboard;
 - save: copies the file to the configured folder (default `~/Pictures/Screenshots`);
 - close (`Esc` or swipe away);
@@ -26,14 +26,15 @@ A preview button and a shortcut send the capture to the focused Herdr agent. The
 
 If Herdr is not running or no agent is focused, the button is disabled and its tooltip says why. A later version may offer a list of open agents, based on `hc` `terminal.list`.
 
-## Later features
+## Further features
 
-These come after the core works and are ordered by expected use:
+Implemented in the first build, ordered by expected use:
 
 1. **Annotate:** arrow, rectangle, ellipse, text, highlighter, blur or pixelate, step counter. Edits produce a new PNG in the same captures folder.
 2. **Beautify:** rounded corners, padding, background (solid or gradient), shadow.
 3. **OCR:** copy the text in a capture with Apple Vision (`VNRecognizeTextRequest`), on device. QR detection with the same framework.
 4. **Pin:** keep a capture floating above other windows.
+5. **Capture text:** a shortcut (default `⌥⇧⌘2`) selects an area and copies its text without showing a preview.
 
 Out of scope for now: scrolling capture, screen recording, cloud upload.
 

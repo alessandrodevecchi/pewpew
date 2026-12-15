@@ -6,10 +6,10 @@ Five phases. Each ends with a check the user can see, and the next phase starts 
 
 - [x] **Phase 1: analysis.** Root cause of the Shottr problem, readable folders, commercial and open-source tools, language choice. See research.md.
 - [x] **Spec draft.** See spec.md.
-- [ ] **Phase 2: validation spikes.**
-- [ ] **Phase 3: core implementation (v0.1).**
-- [ ] **Phase 4: send to Herdr (v0.2).**
-- [ ] **Phase 5: later features.**
+- [ ] **Phase 2: validation spikes.** Items 1 and 6 done by reading code and Herdr's command list; items 2 to 5 need the user's manual test.
+- [x] **Phase 3: core implementation (v0.1).** Built; waiting for the manual check below.
+- [x] **Phase 4: send to Herdr (v0.2).** Built; waiting for the manual check below.
+- [x] **Phase 5: later features.** Annotate, beautify, OCR, pin and capture text built in a first version.
 
 ## Phase 2: validation spikes
 
@@ -50,4 +50,7 @@ Annotate, beautify, OCR, pin, in that order. Each gets a short spec update befor
 
 - 2026-12-15: Swift with SwiftPM, not Rust. Reasons in research.md.
 - 2026-12-15: not sandboxed; temporary captures in `~/Library/Caches/<bundle id>/captures`. This is what lets Herdr terminals read them without Full Disk Access.
+- 2026-12-15: build our own app instead of forking. Snapzy has about 311k lines of Swift and Capso about 56k, mostly features this project does not need, and both need full Xcode to build. Both confirmed the approach: no sandbox, plain file URL drag.
+- 2026-12-15: v0.1 captures with `screencapture -i` for the native selection UI; ScreenCaptureKit only if it proves too slow.
+- 2026-12-15: AppKit only, no SwiftUI: the Command Line Tools lack the SwiftUI macro plugin.
 - 2026-12-15: rea was not used. The code signature already showed why Shottr's files are unreadable, and the drag payload can be inspected without installing anything.

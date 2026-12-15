@@ -4,7 +4,7 @@ Screenshotter (working name) is a macOS menu bar app that takes a screenshot and
 
 Temporary captures live in `~/Library/Caches`, outside any app sandbox. Coding agents running in terminals can therefore read the image path they receive, without Full Disk Access.
 
-**Status:** early development. Nothing is usable yet.
+**Status:** first working build, under manual testing.
 
 ## Documents
 
@@ -12,14 +12,32 @@ Temporary captures live in `~/Library/Caches`, outside any app sandbox. Coding a
 - [Spec](docs/spec.md): what v0.1 and later versions do.
 - [Plan](docs/plan.md): phases, validation spikes, testing and decision log.
 
+## Use
+
+| Shortcut | Action                                       |
+| -------- | -------------------------------------------- |
+| `⌥⇧⌘4`   | Capture an area (Space switches to a window) |
+| `⌥⇧⌘5`   | Capture a window                             |
+| `⌥⇧⌘2`   | Capture an area and copy its text            |
+
+Each capture appears as a floating preview. Drag it into any app, or hover it for these actions:
+
+- send to the focused Herdr agent (`⌘↩`), or right-click to pick another agent;
+- copy (`⌘C`), save (`⌘S`) and close (`Esc`);
+- annotate and beautify (double-click), copy text, pin to screen.
+
+Shortcuts, save folder, retention and preview position are in Settings, from the menu bar icon.
+
 ## Build
 
 Requires macOS 15 or later and the Xcode Command Line Tools.
 
 ```sh
-swift build
-./Scripts/test.sh
+./Scripts/test.sh        # unit tests
+./Scripts/relaunch.sh    # build, install to ~/Applications and restart
 ```
+
+`./Scripts/make-signing-cert.sh` creates a local signing identity once, so macOS keeps the Screen Recording permission across rebuilds.
 
 ## License
 

@@ -43,7 +43,12 @@ Sources: https://shottr.cc, https://shottr.cc/kb/startguide, https://xnapper.com
 | [macshot](https://github.com/sw33tLie/macshot)    | Swift, AppKit    | GPL-3.0                                             | 19+ annotation tools, scroll capture, OCR, PII redaction, beautify, recording.                                          |
 | [Capso](https://github.com/lzhgus/Capso)          | Swift 6, SwiftUI | MIT on GitHub (one listing says BSL 1.1, to verify) | Quick Access preview with a drag handle that works without saving; reusable CaptureKit, AnnotationKit, OCRKit packages. |
 
-Star counts and activity were reported by a research pass and not rechecked. Before writing the capture and drag code, phase 2 installs Snapzy and Capso and checks whether their drag works with Herdr. If one works, it is either the answer or a codebase to fork or borrow from (license permitting).
+A code reading of both repositories (no build) found:
+
+- Neither is sandboxed. Snapzy keeps unsaved captures in `~/Library/Application Support/Snapzy/Captures/`; Capso writes a file to `$TMPDIR` just before a drag. Both locations are readable from Herdr tabs.
+- Both drag a plain file URL (`NSDraggingItem(pasteboardWriter: fileURL as NSURL)`), not a file promise.
+- Snapzy is about 311k lines of non-test Swift with cloud upload, a video editor and AI features. Capso is about 56k lines, mostly recording, camera, translation and sharing. Both build only with full Xcode (Xcode project or XcodeGen, asset catalogs, SwiftUI preview macros).
+- Capso's MIT packages (`AnnotationKit`, `OCRKit`, the Quick Access drag source) are the best source to borrow from if needed, keeping its copyright notice.
 
 ## Prior art in this workspace
 
