@@ -7,10 +7,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settings = Settings.default
     private lazy var store = CaptureStore.standard(
         bundleIdentifier: Bundle.main.bundleIdentifier ?? "dev.screenshotter.app")
-    private lazy var previews = PreviewManager(settings: { [unowned self] in self.settings })
+    private lazy var previews = PreviewManager(store: store, settings: { [unowned self] in self.settings })
     private var statusItem: NSStatusItem!
     private var areaHotkey: GlobalHotkey!
     private var windowHotkey: GlobalHotkey!
+    private var textHotkey: GlobalHotkey!
     private var settingsWindow: SettingsWindowController?
     private var hotkeyProblems: [String] = []
     private var cleanupTimer: Timer?
@@ -28,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         areaHotkey = GlobalHotkey(id: 1) { [weak self] in self?.capture(.area) }
         windowHotkey = GlobalHotkey(id: 2) { [weak self] in self?.capture(.window) }
+        textHotkey = GlobalHotkey(id: 3) { [weak self] in self?.capture(.area, thenCopyText: true) }
         registerHotkeys()
 
         cleanUp()
@@ -44,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         area.target = self
         let window = menu.addItem(withTitle: "Capture Window  \(settings.windowHotkey.displayString)", action: #selector(captureWindow), keyEquivalent: "")
         window.target = self
+        let text = menu.addItem(withTitle: "Capture Text  \(settings.textHotkey.displayString)", action: #selector(captureText), keyEquivalent: "")
+        text.target = self
 
         if !hotkeyProblems.isEmpty {
             let warning = menu.addItem(withTitle: "Shortcut unavailable: \(hotkeyProblems.joined(separator: ", "))", action: #selector(openSettings), keyEquivalent: "")
@@ -73,8 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func captureArea() { capture(.area) }
     @objc private func captureWindow() { capture(.window) }
+    @objc private func captureText() { capture(.area, thenCopyText: true) }
 
-    private func capture(_ mode: CaptureMode) {
+    /// `thenCopyText`: recognize the text and copy it instead of showing a preview.
+    private func capture(_ mode: CaptureMode, thenCopyText: Bool = false) {
         guard !capturing else { return }
         capturing = true
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
@@ -82,7 +88,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Capturer.capture(mode, to: url, playSound: settings.playSound) { [weak self] result in
             guard let self else { return }
             self.capturing = false
-            if let result { self.previews.show(result) }
+            guard let result else { return }
+            if thenCopyText {
+                TextRecognizer.copyText(from: result)
+            } else {
+                self.previews.show(result)
+            }
         }
     }
 
@@ -128,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func apply(_ new: Settings) {
         let hotkeysChanged = new.areaHotkey != settings.areaHotkey || new.windowHotkey != settings.windowHotkey
+            || new.textHotkey != settings.textHotkey
         let cornerChanged = new.previewCorner != settings.previewCorner
         settings = new
         settingsStore.save(new)
@@ -138,14 +150,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func registerHotkeys() {
         hotkeyProblems = []
-        if settings.areaHotkey == settings.windowHotkey {
-            hotkeyProblems.append("\(settings.windowHotkey.displayString) used twice")
-            windowHotkey.unregister()
-            if !areaHotkey.register(settings.areaHotkey) { hotkeyProblems.append(settings.areaHotkey.displayString) }
-            return
+        var used: [Hotkey] = []
+        for (hotkey, key) in [(areaHotkey!, settings.areaHotkey), (windowHotkey!, settings.windowHotkey), (textHotkey!, settings.textHotkey)] {
+            if used.contains(key) {
+                hotkey.unregister()
+                hotkeyProblems.append("\(key.displayString) used twice")
+                continue
+            }
+            used.append(key)
+            if !hotkey.register(key) { hotkeyProblems.append(key.displayString) }
         }
-        if !areaHotkey.register(settings.areaHotkey) { hotkeyProblems.append(settings.areaHotkey.displayString) }
-        if !windowHotkey.register(settings.windowHotkey) { hotkeyProblems.append(settings.windowHotkey.displayString) }
     }
 
     private func updateSettingsStatus() {

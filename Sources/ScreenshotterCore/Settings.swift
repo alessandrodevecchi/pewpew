@@ -18,6 +18,7 @@ public enum PreviewCorner: String, Codable, CaseIterable, Sendable {
 public struct Settings: Codable, Equatable, Sendable {
     public var areaHotkey: Hotkey
     public var windowHotkey: Hotkey
+    public var textHotkey: Hotkey
     /// Folder for "Save". `~` is expanded when used.
     public var saveFolder: String
     /// Days a temporary capture is kept. 0 keeps captures forever.
@@ -31,6 +32,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let `default` = Settings(
         areaHotkey: .defaultAreaCapture,
         windowHotkey: .defaultWindowCapture,
+        textHotkey: .defaultTextCapture,
         saveFolder: "~/Pictures/Screenshots",
         retentionDays: 7,
         previewCorner: .bottomLeft,
@@ -40,11 +42,12 @@ public struct Settings: Codable, Equatable, Sendable {
     )
 
     public init(
-        areaHotkey: Hotkey, windowHotkey: Hotkey, saveFolder: String, retentionDays: Int,
+        areaHotkey: Hotkey, windowHotkey: Hotkey, textHotkey: Hotkey, saveFolder: String, retentionDays: Int,
         previewCorner: PreviewCorner, autoCloseSeconds: Int, closeAfterDrag: Bool, playSound: Bool
     ) {
         self.areaHotkey = areaHotkey
         self.windowHotkey = windowHotkey
+        self.textHotkey = textHotkey
         self.saveFolder = saveFolder
         self.retentionDays = retentionDays
         self.previewCorner = previewCorner
@@ -59,6 +62,7 @@ public struct Settings: Codable, Equatable, Sendable {
         let d = Settings.default
         areaHotkey = try c.decodeIfPresent(Hotkey.self, forKey: .areaHotkey) ?? d.areaHotkey
         windowHotkey = try c.decodeIfPresent(Hotkey.self, forKey: .windowHotkey) ?? d.windowHotkey
+        textHotkey = try c.decodeIfPresent(Hotkey.self, forKey: .textHotkey) ?? d.textHotkey
         saveFolder = try c.decodeIfPresent(String.self, forKey: .saveFolder) ?? d.saveFolder
         retentionDays = try c.decodeIfPresent(Int.self, forKey: .retentionDays) ?? d.retentionDays
         previewCorner = try c.decodeIfPresent(PreviewCorner.self, forKey: .previewCorner) ?? d.previewCorner

@@ -6,10 +6,13 @@ import ScreenshotterCore
 final class PreviewManager: PreviewPanelDelegate {
     private var panels: [PreviewPanel] = []
     private let settings: () -> Settings
+    private let store: CaptureStore
+    private var editors: [EditorWindowController] = []
     private let margin: CGFloat = 16
     private let spacing: CGFloat = 10
 
-    init(settings: @escaping () -> Settings) {
+    init(store: CaptureStore, settings: @escaping () -> Settings) {
+        self.store = store
         self.settings = settings
     }
 
@@ -97,6 +100,26 @@ final class PreviewManager: PreviewPanelDelegate {
                 self.close(panel)
             }
         }
+    }
+
+    func previewDidRequestEdit(_ panel: PreviewPanel) {
+        panel.cancelAutoClose()
+        var editor: EditorWindowController?
+        editor = EditorWindowController(
+            fileURL: panel.fileURL, store: store,
+            onDone: { [weak self] newURL in
+                guard let self else { return }
+                // The edited image replaces the original preview; the original file stays.
+                self.close(panel)
+                self.show(newURL)
+            },
+            onClose: { [weak self] in
+                self?.editors.removeAll { $0 === editor }
+            })
+        guard let editor else { return }
+        editors.append(editor)
+        NSApp.activate(ignoringOtherApps: true)
+        editor.showWindow(nil)
     }
 
     func previewDidFinishDrag(_ panel: PreviewPanel) {

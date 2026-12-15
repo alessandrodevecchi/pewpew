@@ -73,7 +73,7 @@ final class SettingsWindowController: NSWindowController {
         self.settings = settings
         self.onChange = onChange
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 400),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Screenshotter Settings"
         window.isReleasedWhenClosed = false
@@ -93,6 +93,8 @@ final class SettingsWindowController: NSWindowController {
         area.onChange = { [weak self] key in self?.settings.areaHotkey = key; self?.commit() }
         let window = HotkeyRecorderButton(hotkey: settings.windowHotkey)
         window.onChange = { [weak self] key in self?.settings.windowHotkey = key; self?.commit() }
+        let text = HotkeyRecorderButton(hotkey: settings.textHotkey)
+        text.onChange = { [weak self] key in self?.settings.textHotkey = key; self?.commit() }
 
         folderLabel.stringValue = settings.saveFolder
         folderLabel.lineBreakMode = .byTruncatingMiddle
@@ -131,6 +133,7 @@ final class SettingsWindowController: NSWindowController {
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: "Capture area:"), area],
             [NSTextField(labelWithString: "Capture window:"), window],
+            [NSTextField(labelWithString: "Capture text (OCR):"), text],
             [NSTextField(labelWithString: "Save to:"), folderRow],
             [NSTextField(labelWithString: "Keep unsaved captures:"), retention],
             [NSTextField(labelWithString: "Show previews:"), corner],

@@ -23,6 +23,8 @@ public struct Hotkey: Codable, Equatable, Sendable {
     public static let defaultAreaCapture = Hotkey(keyCode: 21, modifiers: option | shift | command)
     /// `⌥⇧⌘5`.
     public static let defaultWindowCapture = Hotkey(keyCode: 23, modifiers: option | shift | command)
+    /// `⌥⇧⌘2`: select an area and copy its text.
+    public static let defaultTextCapture = Hotkey(keyCode: 19, modifiers: option | shift | command)
 
     /// A shortcut needs at least one of Command, Control or Option, so typing never triggers it.
     public var isValid: Bool {

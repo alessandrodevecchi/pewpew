@@ -10,6 +10,7 @@ protocol PreviewPanelDelegate: AnyObject {
     func previewDidFinishDrag(_ panel: PreviewPanel)
     /// `terminal` nil means the focused Herdr agent.
     func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?)
+    func previewDidRequestEdit(_ panel: PreviewPanel)
 }
 
 /// Floating, non-activating window that shows one capture.
@@ -93,6 +94,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
     private let fileURL: URL
     private let imageView = NSImageView()
     private let buttons = NSStackView()
+    private let tools = NSStackView()
     private var mouseDownPoint: NSPoint?
 
     init(frame: NSRect, image: NSImage, fileURL: URL) {
@@ -124,14 +126,25 @@ final class PreviewContentView: NSView, NSDraggingSource {
         buttons.translatesAutoresizingMaskIntoConstraints = false
         buttons.isHidden = true
         addSubview(buttons)
+
+        tools.orientation = .horizontal
+        tools.spacing = 6
+        tools.addArrangedSubview(makeButton("pencil.tip", tip: "Annotate and beautify (double-click)", action: #selector(editTapped)))
+        tools.addArrangedSubview(makeButton("text.viewfinder", tip: "Copy text (OCR)", action: #selector(ocrTapped)))
+        tools.addArrangedSubview(makeButton("pin", tip: "Pin to screen", action: #selector(pinTapped)))
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        tools.isHidden = true
+        addSubview(tools)
         NSLayoutConstraint.activate([
             buttons.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            tools.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
         ])
 
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-        toolTip = "Drag into any app. Double-click to open."
+        toolTip = "Drag into any app. Double-click to annotate."
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -147,11 +160,13 @@ final class PreviewContentView: NSView, NSDraggingSource {
 
     override func mouseEntered(with event: NSEvent) {
         buttons.isHidden = false
+        tools.isHidden = false
         panel?.cancelAutoClose()
     }
 
     override func mouseExited(with event: NSEvent) {
         buttons.isHidden = true
+        tools.isHidden = true
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -160,7 +175,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
         mouseDownPoint = event.locationInWindow
         panel?.makeKey()
         if event.clickCount == 2 {
-            NSWorkspace.shared.open(fileURL)
+            editTapped()
         }
     }
 
@@ -212,10 +227,14 @@ final class PreviewContentView: NSView, NSDraggingSource {
             sendItem.submenu = sub
             menu.addItem(.separator())
         }
+        menu.addItem(withTitle: "Annotate and Beautify…", action: #selector(editTapped), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Copy Text (OCR)", action: #selector(ocrTapped), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Pin to Screen", action: #selector(pinTapped), keyEquivalent: "").target = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Copy", action: #selector(copyTapped), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Save", action: #selector(saveTapped), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(revealTapped), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Open", action: #selector(openTapped), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open in Default App", action: #selector(openTapped), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Copy Path", action: #selector(copyPathTapped), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Close", action: #selector(closeTapped), keyEquivalent: "").target = self
@@ -227,6 +246,9 @@ final class PreviewContentView: NSView, NSDraggingSource {
         guard let panel, let terminal = sender.representedObject as? String else { return }
         panel.previewDelegate?.previewDidRequestSend(panel, to: terminal)
     }
+    @objc private func editTapped() { if let panel { panel.previewDelegate?.previewDidRequestEdit(panel) } }
+    @objc private func ocrTapped() { TextRecognizer.copyText(from: fileURL) }
+    @objc private func pinTapped() { PinWindow.pin(fileURL) }
     @objc private func copyTapped() { if let panel { panel.previewDelegate?.previewDidRequestCopy(panel) } }
     @objc private func saveTapped() { if let panel { panel.previewDelegate?.previewDidRequestSave(panel) } }
     @objc private func closeTapped() { if let panel { panel.previewDelegate?.previewDidRequestClose(panel) } }

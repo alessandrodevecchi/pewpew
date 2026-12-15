@@ -1,0 +1,193 @@
+import AppKit
+import Vision
+
+/// Short message that floats near the bottom of the screen and fades out.
+@MainActor
+enum Toast {
+    private static var panel: NSPanel?
+
+    static func show(_ message: String) {
+        panel?.orderOut(nil)
+        let label = NSTextField(labelWithString: message)
+        label.font = .systemFont(ofSize: 14, weight: .medium)
+        label.textColor = .white
+        label.sizeToFit()
+        let size = NSSize(width: label.frame.width + 32, height: label.frame.height + 18)
+        let p = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .statusBar
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.ignoresMouseEvents = true
+        p.collectionBehavior = [.canJoinAllSpaces, .transient]
+        let box = NSView(frame: NSRect(origin: .zero, size: size))
+        box.wantsLayer = true
+        box.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
+        box.layer?.cornerRadius = size.height / 2
+        label.frame.origin = NSPoint(x: 16, y: 9)
+        box.addSubview(label)
+        p.contentView = box
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        if let f = screen?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.minY + 80))
+        }
+        p.orderFrontRegardless()
+        panel = p
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            guard panel === p else { return }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.25
+                p.animator().alphaValue = 0
+            }, completionHandler: {
+                MainActor.assumeIsolated {
+                    p.orderOut(nil)
+                    if panel === p { panel = nil }
+                }
+            })
+        }
+    }
+}
+
+/// Text and QR recognition with Apple Vision, on device.
+enum TextRecognizer {
+    struct Result: Sendable {
+        let text: String
+        let codes: [String]
+    }
+
+    static func recognize(_ url: URL) async -> Result {
+        await Task.detached(priority: .userInitiated) {
+            let handler = VNImageRequestHandler(url: url)
+            let textRequest = VNRecognizeTextRequest()
+            textRequest.recognitionLevel = .accurate
+            textRequest.usesLanguageCorrection = true
+            textRequest.automaticallyDetectsLanguage = true
+            let codeRequest = VNDetectBarcodesRequest()
+            try? handler.perform([textRequest, codeRequest])
+            let lines = (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            let codes = (codeRequest.results ?? []).compactMap(\.payloadStringValue)
+            return Result(text: lines.joined(separator: "\n"), codes: codes)
+        }.value
+    }
+
+    /// Recognizes `url` and copies the result: text first, else QR payloads.
+    @MainActor static func copyText(from url: URL) {
+        Task {
+            let result = await recognize(url)
+            let output = result.text.isEmpty ? result.codes.joined(separator: "\n") : result.text
+            guard !output.isEmpty else {
+                Toast.show("No text found")
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(output, forType: .string)
+            let lines = output.split(separator: "\n").count
+            Toast.show(result.text.isEmpty ? "QR code copied" : "Text copied (\(lines) \(lines == 1 ? "line" : "lines"))")
+        }
+    }
+}
+
+/// A capture pinned above other windows. Drag to move, scroll to change opacity,
+/// right-click for options, Esc or double-click to close.
+@MainActor
+final class PinWindow: NSPanel {
+    private static var open: [PinWindow] = []
+    private let fileURL: URL
+
+    static func pin(_ url: URL) {
+        guard let image = NSImage(contentsOf: url) else { return }
+        let window = PinWindow(fileURL: url, image: image)
+        open.append(window)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private init(fileURL: URL, image: NSImage) {
+        self.fileURL = fileURL
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        var size = image.size
+        let fit = min(1, screen.width * 0.5 / max(size.width, 1), screen.height * 0.5 / max(size.height, 1))
+        size = NSSize(width: size.width * fit, height: size.height * fit)
+        super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+        level = .floating
+        isMovableByWindowBackground = true
+        hasShadow = true
+        backgroundColor = .clear
+        isOpaque = false
+        isReleasedWhenClosed = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        contentAspectRatio = size
+        let view = PinImageView(frame: NSRect(origin: .zero, size: size))
+        view.image = image
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.autoresizingMask = [.width, .height]
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 6
+        view.layer?.masksToBounds = true
+        view.layer?.borderWidth = 1
+        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.3).cgColor
+        view.owner = self
+        contentView = view
+        center()
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { closePin() } else { super.keyDown(with: event) }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        alphaValue = min(1, max(0.2, alphaValue + event.scrollingDeltaY * 0.01))
+    }
+
+    func closePin() {
+        orderOut(nil)
+        PinWindow.open.removeAll { $0 === self }
+    }
+
+    func menu() -> NSMenu {
+        let menu = NSMenu()
+        for (title, value) in [("Opacity 100%", 1.0), ("Opacity 75%", 0.75), ("Opacity 50%", 0.5)] {
+            let item = menu.addItem(withTitle: title, action: #selector(setOpacity(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            item.state = abs(alphaValue - value) < 0.01 ? .on : .off
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Copy", action: #selector(copyImage), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Close", action: #selector(closeTapped), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc private func setOpacity(_ sender: NSMenuItem) {
+        if let value = sender.representedObject as? Double { alphaValue = value }
+    }
+
+    @objc private func copyImage() {
+        guard let image = NSImage(contentsOf: fileURL) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image, fileURL as NSURL])
+        Toast.show("Copied")
+    }
+
+    @objc private func closeTapped() { closePin() }
+}
+
+@MainActor
+final class PinImageView: NSImageView {
+    weak var owner: PinWindow?
+
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            owner?.closePin()
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let owner else { return }
+        NSMenu.popUpContextMenu(owner.menu(), with: event, for: self)
+    }
+}
