@@ -1,0 +1,53 @@
+# Plan
+
+Five phases. Each ends with a check the user can see, and the next phase starts only after it passes.
+
+## Progress
+
+- [x] **Phase 1: analysis.** Root cause of the Shottr problem, readable folders, commercial and open-source tools, language choice. See research.md.
+- [x] **Spec draft.** See spec.md.
+- [ ] **Phase 2: validation spikes.**
+- [ ] **Phase 3: core implementation (v0.1).**
+- [ ] **Phase 4: send to Herdr (v0.2).**
+- [ ] **Phase 5: later features.**
+
+## Phase 2: validation spikes
+
+Small throwaway checks that settle the risky assumptions before the real code:
+
+1. **Open-source shortcut.** Install Snapzy and Capso, drag a capture into a Herdr agent, Slack and Mail. If one works and its license fits, decide whether to use it, fork it, or keep building.
+2. **Readable temp file.** A minimal unsandboxed app writes a PNG to `~/Library/Caches/<bundle id>/captures/`. A new Herdr tab running Claude Code reads it with no extra permission.
+3. **Drag payload.** Inspect what Shottr puts on the drag pasteboard. Build a test panel that drags a file URL plus PNG data and drop it into a Herdr agent, Slack, Mail and a browser upload field. Record what each target receives.
+4. **Capture speed.** Time hotkey to overlay and selection to preview with ScreenCaptureKit on this Mac's three displays.
+5. **Permission persistence.** Sign with a stable self-signed identity (as TalkieTalkie does) and confirm the Screen Recording grant survives a rebuild.
+6. **Paste into Herdr.** Paste a path into the focused agent with `herdr-app do terminal.paste` and confirm no Enter is sent.
+
+Results go into research.md. Failed spikes change the spec before implementation starts.
+
+## Phase 3: core implementation (v0.1)
+
+Menu bar app, global hotkey, area and window capture, temporary file, floating preview with drag, copy, save and close, retention cleanup, settings, launch at login, local signing and bundle scripts.
+
+**Done when** the user takes a capture with the hotkey and drags it into a Herdr agent, Slack and an email without saving it, and the agent reads the image.
+
+## Phase 4: send to Herdr (v0.2)
+
+Preview button and shortcut that paste the capture path into the focused Herdr agent, with clear disabled states.
+
+**Done when** the path lands in the focused agent's prompt without Enter and the agent reads the image.
+
+## Phase 5: later features
+
+Annotate, beautify, OCR, pin, in that order. Each gets a short spec update before its code.
+
+## Testing
+
+- **Unit tests** in `ScreenshotterCore`, run with `Scripts/test.sh`: file naming, collisions, retention, path quoting, Herdr JSON parsing and target selection.
+- **Manual checklist** for what unit tests cannot reach: drag into Herdr, Slack, Mail, Chrome and Finder; multiple displays; hotkey conflicts; permission prompts on a fresh install.
+- **Speed log:** the timings from phase 2 are measured again at the end of phases 3 and 5 to catch regressions.
+
+## Decision log
+
+- 2026-12-15: Swift with SwiftPM, not Rust. Reasons in research.md.
+- 2026-12-15: not sandboxed; temporary captures in `~/Library/Caches/<bundle id>/captures`. This is what lets Herdr terminals read them without Full Disk Access.
+- 2026-12-15: rea was not used. The code signature already showed why Shottr's files are unreadable, and the drag payload can be inspected without installing anything.
