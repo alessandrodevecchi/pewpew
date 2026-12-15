@@ -8,6 +8,8 @@ protocol PreviewPanelDelegate: AnyObject {
     func previewDidRequestSave(_ panel: PreviewPanel)
     func previewDidRequestCopy(_ panel: PreviewPanel)
     func previewDidFinishDrag(_ panel: PreviewPanel)
+    /// `terminal` nil means the focused Herdr agent.
+    func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?)
 }
 
 /// Floating, non-activating window that shows one capture.
@@ -75,6 +77,8 @@ final class PreviewPanel: NSPanel {
             previewDelegate?.previewDidRequestCopy(self)
         } else if mods == .command, event.charactersIgnoringModifiers == "s" {
             previewDelegate?.previewDidRequestSave(self)
+        } else if mods == .command, event.keyCode == 36 { // ⌘↩
+            previewDelegate?.previewDidRequestSend(self, to: nil)
         } else {
             super.keyDown(with: event)
         }
@@ -111,6 +115,9 @@ final class PreviewContentView: NSView, NSDraggingSource {
 
         buttons.orientation = .horizontal
         buttons.spacing = 6
+        if HerdrSender.isAvailable {
+            buttons.addArrangedSubview(makeButton("paperplane", tip: "Send to the focused Herdr agent (⌘↩)", action: #selector(sendTapped)))
+        }
         buttons.addArrangedSubview(makeButton("doc.on.doc", tip: "Copy (⌘C)", action: #selector(copyTapped)))
         buttons.addArrangedSubview(makeButton("square.and.arrow.down", tip: "Save (⌘S)", action: #selector(saveTapped)))
         buttons.addArrangedSubview(makeButton("xmark", tip: "Close (Esc)", action: #selector(closeTapped)))
@@ -189,6 +196,22 @@ final class PreviewContentView: NSView, NSDraggingSource {
 
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
+        if HerdrSender.isAvailable {
+            let (focused, targets) = HerdrSender.targets()
+            let sendItem = menu.addItem(withTitle: "Send to Herdr", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            if targets.isEmpty {
+                sub.addItem(withTitle: "No agents open in Herdr", action: nil, keyEquivalent: "").isEnabled = false
+            }
+            for t in targets {
+                let title = t.address == focused ? "\(t.label), focused" : t.label
+                let item = sub.addItem(withTitle: title, action: #selector(sendToTarget(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = t.address
+            }
+            sendItem.submenu = sub
+            menu.addItem(.separator())
+        }
         menu.addItem(withTitle: "Copy", action: #selector(copyTapped), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Save", action: #selector(saveTapped), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(revealTapped), keyEquivalent: "").target = self
@@ -199,6 +222,11 @@ final class PreviewContentView: NSView, NSDraggingSource {
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
+    @objc private func sendTapped() { if let panel { panel.previewDelegate?.previewDidRequestSend(panel, to: nil) } }
+    @objc private func sendToTarget(_ sender: NSMenuItem) {
+        guard let panel, let terminal = sender.representedObject as? String else { return }
+        panel.previewDelegate?.previewDidRequestSend(panel, to: terminal)
+    }
     @objc private func copyTapped() { if let panel { panel.previewDelegate?.previewDidRequestCopy(panel) } }
     @objc private func saveTapped() { if let panel { panel.previewDelegate?.previewDidRequestSave(panel) } }
     @objc private func closeTapped() { if let panel { panel.previewDelegate?.previewDidRequestClose(panel) } }

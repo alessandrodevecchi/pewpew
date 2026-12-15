@@ -85,6 +85,20 @@ final class PreviewManager: PreviewPanelDelegate {
         }
     }
 
+    func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?) {
+        HerdrSender.send(panel.fileURL, to: terminal) { [weak self] error in
+            guard let self else { return }
+            if let error {
+                let alert = NSAlert()
+                alert.messageText = "Could not send to Herdr"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            } else if self.settings().closeAfterDrag {
+                self.close(panel)
+            }
+        }
+    }
+
     func previewDidFinishDrag(_ panel: PreviewPanel) {
         if settings().closeAfterDrag { close(panel) }
     }
