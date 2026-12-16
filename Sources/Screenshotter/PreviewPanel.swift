@@ -29,11 +29,26 @@ final class PreviewPanel: NSPanel {
 
     static let maxThumb = NSSize(width: 260, height: 170)
 
+    /// The thumbnail with its hover controls.
+    let card: PreviewContentView
+    /// Room the theme takes around the card, for the plates behind it or its glow.
+    private(set) var cardInsets: NSEdgeInsets
+
+    /// The card's frame on screen: what the user sees as "the preview".
+    var cardFrame: NSRect {
+        NSRect(x: frame.minX + cardInsets.left, y: frame.minY + cardInsets.bottom,
+               width: frame.width - cardInsets.left - cardInsets.right, height: frame.height - cardInsets.top - cardInsets.bottom)
+    }
+
     init(fileURL: URL, image: NSImage) {
         self.fileURL = fileURL
         let thumb = Self.thumbSize(for: image.size)
+        let style = PreviewStyle.current
+        let m = style.margins
+        cardInsets = m
+        card = PreviewContentView(frame: NSRect(x: m.left, y: m.bottom, width: thumb.width, height: thumb.height), image: image, fileURL: fileURL)
         super.init(
-            contentRect: NSRect(origin: .zero, size: thumb),
+            contentRect: NSRect(x: 0, y: 0, width: thumb.width + m.left + m.right, height: thumb.height + m.top + m.bottom),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
         isFloatingPanel = true
@@ -42,12 +57,28 @@ final class PreviewPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         backgroundColor = .clear
         isOpaque = false
-        hasShadow = true
+        hasShadow = style.usesWindowShadow
         isReleasedWhenClosed = false
 
-        let content = PreviewContentView(frame: NSRect(origin: .zero, size: thumb), image: image, fileURL: fileURL)
-        content.panel = self
-        contentView = content
+        let backdrop = PreviewBackdropView(frame: NSRect(origin: .zero, size: frame.size))
+        card.panel = self
+        backdrop.addSubview(card)
+        contentView = backdrop
+    }
+
+    /// Redresses the preview after a theme change. The card stays where it is on screen.
+    func applyTheme() {
+        let style = PreviewStyle.current
+        let origin = cardFrame.origin
+        let size = card.frame.size
+        let m = style.margins
+        cardInsets = m
+        setFrame(NSRect(x: origin.x - m.left, y: origin.y - m.bottom, width: size.width + m.left + m.right, height: size.height + m.top + m.bottom), display: false)
+        card.frame.origin = NSPoint(x: m.left, y: m.bottom)
+        hasShadow = style.usesWindowShadow
+        card.applyTheme()
+        contentView?.needsDisplay = true
+        invalidateShadow()
     }
 
     override var canBecomeKey: Bool { true }
@@ -91,16 +122,24 @@ final class PreviewPanel: NSPanel {
     }
 }
 
-/// Thumbnail plus hover buttons. Dragging the thumbnail drags the file.
+/// Thumbnail plus hover controls. Dragging the thumbnail drags the file.
+///
+/// On hover the capture dims and the controls appear as in the mockups: close, move and
+/// pin along the top, send in the middle, copy, save, annotate and OCR along the bottom.
 @MainActor
 final class PreviewContentView: NSView, NSDraggingSource {
     weak var panel: PreviewPanel?
+    /// Shows the send button even without Herdr installed, for snapshots.
+    static var alwaysShowsSend = false
+
     private let image: NSImage
     private let fileURL: URL
     private let imageView = NSImageView()
-    private let buttons = NSStackView()
-    private let tools = NSStackView()
-    private let grip = MoveGripView()
+    private let scrim = NSView()
+    private var grip = MoveGripView()
+    /// Everything that appears on hover.
+    private var hoverViews: [NSView] = []
+    private var controlsVisible = false
     private var mouseDownPoint: NSPoint?
 
     init(frame: NSRect, image: NSImage, fileURL: URL) {
@@ -108,101 +147,135 @@ final class PreviewContentView: NSView, NSDraggingSource {
         self.fileURL = fileURL
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 12
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        layer?.borderWidth = 1
-        NotificationCenter.default.addObserver(self, selector: #selector(updateColors), name: .themeChanged, object: nil)
 
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.frame = bounds
-        imageView.autoresizingMask = [.width, .height]
         imageView.unregisterDraggedTypes()
         addSubview(imageView)
 
-        buttons.orientation = .horizontal
-        buttons.spacing = 6
-        if HerdrSender.isAvailable {
-            buttons.addArrangedSubview(makeButton("paperplane", tip: "Send to the focused Herdr agent (⌘↩)", action: #selector(sendTapped)))
-        }
-        buttons.addArrangedSubview(makeButton("doc.on.doc", tip: "Copy (⌘C)", action: #selector(copyTapped)))
-        buttons.addArrangedSubview(makeButton("square.and.arrow.down", tip: "Save (⌘S)", action: #selector(saveTapped)))
-        buttons.addArrangedSubview(makeButton("xmark", tip: "Close (Esc)", action: #selector(closeTapped)))
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-        buttons.isHidden = true
-        addSubview(buttons)
-
-        tools.orientation = .horizontal
-        tools.spacing = 6
-        tools.addArrangedSubview(makeButton("pencil.tip.crop.circle", tip: "Annotate and beautify (double-click)", action: #selector(editTapped)))
-        tools.addArrangedSubview(makeButton("text.viewfinder", tip: "Copy text (OCR)", action: #selector(ocrTapped)))
-        tools.addArrangedSubview(makeButton("pin", tip: "Pin to screen", action: #selector(pinTapped)))
-        tools.translatesAutoresizingMaskIntoConstraints = false
-        tools.isHidden = true
-        addSubview(tools)
-        grip.translatesAutoresizingMaskIntoConstraints = false
-        grip.isHidden = true
-        grip.onMoved = { [weak self] in
-            guard let panel = self?.panel else { return }
-            panel.previewDelegate?.previewDidMove(panel)
-        }
-        addSubview(grip)
-        NSLayoutConstraint.activate([
-            grip.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            grip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            grip.widthAnchor.constraint(equalToConstant: 44),
-            grip.heightAnchor.constraint(equalToConstant: 18),
-            buttons.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            tools.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-        ])
+        scrim.wantsLayer = true
+        scrim.frame = bounds
+        scrim.autoresizingMask = [.width, .height]
+        addSubview(scrim)
 
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         toolTip = "Drag into any app. Double-click to annotate."
-        updateColors()
+        applyTheme()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func makeButton(_ symbol: String, tip: String, action: Selector) -> NSButton {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage()
-        let button = NSButton(image: image, target: self, action: action)
-        button.styleAsHoverControl()
-        button.toolTip = tip
-        return button
+    /// Applies the current theme: card border and colors, then rebuilds the hover controls,
+    /// because each theme has its own kind of button.
+    func applyTheme() {
+        let style = PreviewStyle.current
+        layer?.cornerRadius = style.radius
+        imageView.frame = bounds.insetBy(dx: style.borderWidth, dy: style.borderWidth)
+        imageView.autoresizingMask = [.width, .height]
+        updateColors()
+        buildControls()
     }
 
-    @objc private func updateColors() {
-        layer?.borderColor = Theme.border.cgColor
-        layer?.borderWidth = Theme.palette.borderWidth
-        layer?.backgroundColor = Theme.surface.cgColor
-        let tint: NSColor? = Theme.palette.accent == nil ? nil : Theme.accent
-        for case let button as NSButton in buttons.arrangedSubviews + tools.arrangedSubviews { button.contentTintColor = tint }
-        grip.layer?.backgroundColor = (Theme.palette.accent.map { $0.nsColor.withAlphaComponent(0.85) }
-            ?? NSColor.black.withAlphaComponent(0.45)).cgColor
+    private func updateColors() {
+        let style = PreviewStyle.current
+        layer?.borderColor = style.border.cgColor
+        layer?.borderWidth = style.borderWidth
+        layer?.backgroundColor = style.background.cgColor
+        scrim.layer?.backgroundColor = style.scrim.cgColor
+    }
+
+    private func makeButton(_ symbol: String, systemSymbol: String? = nil, role: ChromeButton.Role = .plain, tip: String, action: Selector) -> NSButton {
+        if Theme.current == .system, role == .plain || role == .pin {
+            let image = NSImage(systemSymbolName: systemSymbol ?? symbol, accessibilityDescription: tip) ?? NSImage()
+            let button = NSButton(image: image, target: self, action: action)
+            button.styleAsHoverControl()
+            button.toolTip = tip
+            button.translatesAutoresizingMaskIntoConstraints = false
+            return button
+        }
+        return ChromeButton(symbol: symbol, role: role, tip: tip, target: self, action: action)
+    }
+
+    private func buildControls() {
+        hoverViews.filter { $0 !== scrim }.forEach { $0.removeFromSuperview() }
+        let pad = PreviewStyle.current.padding
+        // Short cards have no room for the big send button: it joins the bottom row.
+        let compact = bounds.height < 126
+        let canSend = HerdrSender.isAvailable || Self.alwaysShowsSend
+
+        let close = makeButton("xmark", tip: "Close (Esc)", action: #selector(closeTapped))
+        let pin = makeButton("pin", role: .pin, tip: "Pin to screen", action: #selector(pinTapped))
+        grip = MoveGripView()
+        grip.translatesAutoresizingMaskIntoConstraints = false
+        grip.onMoved = { [weak self] in
+            guard let panel = self?.panel else { return }
+            panel.previewDelegate?.previewDidMove(panel)
+        }
+
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = Theme.current == .pewpew ? 7 : 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.addArrangedSubview(makeButton("square.on.square", systemSymbol: "doc.on.doc", tip: "Copy (⌘C)", action: #selector(copyTapped)))
+        row.addArrangedSubview(makeButton("arrow.down.to.line", systemSymbol: "square.and.arrow.down", tip: "Save (⌘S)", action: #selector(saveTapped)))
+        row.addArrangedSubview(makeButton("pencil", systemSymbol: "pencil.tip.crop.circle", tip: "Annotate and beautify (double-click)", action: #selector(editTapped)))
+        row.addArrangedSubview(makeButton("text.viewfinder", tip: "Copy text (OCR)", action: #selector(ocrTapped)))
+
+        var views: [NSView] = [close, grip, pin, row]
+        var constraints = [
+            close.topAnchor.constraint(equalTo: topAnchor, constant: pad),
+            close.leadingAnchor.constraint(equalTo: leadingAnchor, constant: pad),
+            pin.topAnchor.constraint(equalTo: topAnchor, constant: pad),
+            pin.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -pad),
+            grip.centerXAnchor.constraint(equalTo: centerXAnchor),
+            grip.centerYAnchor.constraint(equalTo: close.centerYAnchor),
+            row.centerXAnchor.constraint(equalTo: centerXAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -pad),
+        ]
+        if canSend {
+            let tip = "Send to the focused Herdr agent (⌘↩)"
+            if compact {
+                row.addArrangedSubview(makeButton("paperplane", role: .sendIcon, tip: tip, action: #selector(sendTapped)))
+            } else {
+                let send = makeButton("paperplane", role: .send, tip: tip, action: #selector(sendTapped))
+                views.append(send)
+                constraints += [
+                    send.centerXAnchor.constraint(equalTo: centerXAnchor),
+                    send.centerYAnchor.constraint(equalTo: centerYAnchor),
+                ]
+            }
+        }
+        views.forEach(addSubview)
+        NSLayoutConstraint.activate(constraints)
+        hoverViews = [scrim] + views
+        for v in hoverViews { v.isHidden = !controlsVisible; v.alphaValue = 1 }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateColors()
+        hoverViews.forEach { $0.needsDisplay = true }
     }
 
     func showHoverControlsForSnapshot() {
-        for v in [buttons, tools, grip] as [NSView] { v.isHidden = false; v.alphaValue = 1 }
+        controlsVisible = true
+        for v in hoverViews { v.isHidden = false; v.alphaValue = 1 }
     }
 
     private func setHoverControls(visible: Bool) {
-        let views: [NSView] = [buttons, tools, grip]
+        controlsVisible = visible
+        let views = hoverViews
+        let grip = self.grip
         if visible { views.forEach { $0.alphaValue = 0; $0.isHidden = false } }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
             for v in views where !(v === grip && grip.isDragging) { v.animator().alphaValue = visible ? 1 : 0 }
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, !visible else { return }
+                guard let self, !visible, !self.controlsVisible else { return }
                 for v in views where v.alphaValue == 0 { v.isHidden = true }
             }
         })
@@ -315,26 +388,56 @@ final class MoveGripView: NSView {
     var onMoved: (() -> Void)?
     /// True while the user drags; the preview keeps the grip visible meanwhile.
     private(set) var isDragging = false
+    private let theme = Theme.current
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 9
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
         toolTip = "Drag to move the preview"
+        setAccessibilityLabel("Move preview")
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// A pill with a row of dots in the System theme, a themed key with four dots elsewhere.
+    override var intrinsicContentSize: NSSize {
+        switch theme {
+        case .system: return NSSize(width: 44, height: 18)
+        case .quiver, .nock, .tracer, .pewpew: return NSSize(width: 28, height: 28)
+        }
+    }
+
+    override var alignmentRectInsets: NSEdgeInsets {
+        theme == .pewpew ? NSEdgeInsets(top: 0, left: 0, bottom: 2, right: 2) : NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.white.withAlphaComponent(0.9).setFill()
-        let y = bounds.midY - 1.5
-        for i in 0..<4 {
-            let x = bounds.midX - 13.5 + CGFloat(i) * 8
-            NSBezierPath(ovalIn: NSRect(x: x, y: y, width: 3, height: 3)).fill()
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        if theme == .system {
+            ctx.addPath(ThemeArt.roundedPath(bounds, radius: 9))
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.45).cgColor)
+            ctx.fillPath()
+            ctx.setFillColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+            for i in 0..<4 {
+                ctx.fillEllipse(in: CGRect(x: bounds.midX - 13.5 + CGFloat(i) * 8, y: bounds.midY - 1.5, width: 3, height: 3))
+            }
+            return
+        }
+        let i = alignmentRectInsets
+        let art = ChromeButton.drawPlate(ctx, art: NSRect(x: i.left, y: i.bottom, width: bounds.width - i.left - i.right, height: bounds.height - i.top - i.bottom),
+                                         theme: theme, accent: false, tinted: false, down: isDragging, dark: dark)
+        ctx.setFillColor(ChromeButton.iconColor(theme: theme, accent: false, dark: dark).cgColor)
+        for dx in [CGFloat(-1), 1] {
+            for dy in [CGFloat(-1), 1] {
+                if theme == .pewpew {
+                    ctx.fill(CGRect(x: art.midX + dx * 2.4 - 1.7, y: art.midY + dy * 2.4 - 1.7, width: 3.4, height: 3.4))
+                } else {
+                    ctx.fillEllipse(in: CGRect(x: art.midX + dx * 2.2 - 1.3, y: art.midY + dy * 2.2 - 1.3, width: 2.6, height: 2.6))
+                }
+            }
         }
     }
 
@@ -345,6 +448,7 @@ final class MoveGripView: NSView {
         let start = NSEvent.mouseLocation
         let origin = window.frame.origin
         isDragging = true
+        needsDisplay = true
         NSCursor.closedHand.push()
         window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) { event, stop in
             guard let event else { return }
@@ -354,6 +458,7 @@ final class MoveGripView: NSView {
         }
         NSCursor.pop()
         isDragging = false
+        needsDisplay = true
         let p = NSEvent.mouseLocation
         if hypot(p.x - start.x, p.y - start.y) > 2 { onMoved?() }
     }

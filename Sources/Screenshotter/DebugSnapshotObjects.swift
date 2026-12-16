@@ -1,0 +1,115 @@
+import AppKit
+import ScreenshotterCore
+
+/// Snapshot outputs for the themed floating objects: pin, preview, toast and key frames of
+/// the send animation, per theme, at 2x.
+extension DebugSnapshot {
+    static func snapshotObjects(dir: URL, sample: URL) {
+        guard let image = NSImage(contentsOf: sample) else { return }
+        for theme in AppTheme.allCases {
+            Theme.current = theme
+            NSApp.appearance = NSAppearance(named: .aqua)
+            snapshot(theme, suffix: "", dir: dir, sample: sample, image: image)
+            // System and Nock follow the system appearance; the other themes have one look.
+            if theme == .system || theme == .nock {
+                NSApp.appearance = NSAppearance(named: .darkAqua)
+                snapshot(theme, suffix: "-dark", dir: dir, sample: sample, image: image, sendFrames: false)
+            }
+        }
+        NSApp.appearance = NSAppearance(named: .aqua)
+
+        // Live playback, unseen: the display link must tick and the overlay must go away.
+        if CommandLine.arguments.contains("--check-send") {
+            for theme in AppTheme.allCases {
+                Theme.current = theme
+                SendEffect.play(from: NSRect(x: 200, y: 200, width: 200, height: 130), alpha: 0)
+                RunLoop.main.run(until: Date().addingTimeInterval(1.6))
+                let run = SendEffect.lastRun
+                print("send-live \(theme.rawValue): frames=\(run?.frames ?? 0) seconds=\(String(format: "%.2f", run?.seconds ?? 0))")
+            }
+        }
+        Theme.current = .system
+    }
+
+    private static func snapshot(_ theme: AppTheme, suffix: String, dir: URL, sample: URL, image: NSImage, sendFrames: Bool = true) {
+        let name = theme.rawValue + suffix
+
+        // Pin: the image area 360 pt wide, as "PIN 03" to show the running number.
+        let pin = PinWindow(fileURL: sample, image: image, number: 3)
+        let inset = PinFrameView.insets(for: theme.palette.pinFrame)
+        let imageHeight = (360 * image.size.height / max(image.size.width, 1)).rounded()
+        pin.setContentSize(NSSize(width: 360 + inset.left + inset.right, height: imageHeight + inset.top + inset.bottom))
+        write(view: pin.contentView, to: dir.appendingPathComponent("theme-\(name)-pin.png"))
+
+        // Preview with its hover controls, with and without room for the big send button.
+        PreviewContentView.alwaysShowsSend = true
+        let preview = PreviewPanel(fileURL: sample, image: image)
+        preview.card.showHoverControlsForSnapshot()
+        write(view: preview.contentView, to: dir.appendingPathComponent("theme-\(name)-preview.png"))
+        let idle = PreviewPanel(fileURL: sample, image: image)
+        write(view: idle.contentView, to: dir.appendingPathComponent("theme-\(name)-preview-idle.png"))
+        let short = PreviewPanel(fileURL: sample, image: NSImage(size: NSSize(width: 700, height: 90)))
+        short.card.showHoverControlsForSnapshot()
+        write(view: short.contentView, to: dir.appendingPathComponent("theme-\(name)-preview-short.png"))
+        PreviewContentView.alwaysShowsSend = false
+
+        write(view: ToastView(message: "Sent to Herdr"), to: dir.appendingPathComponent("theme-\(name)-toast.png"))
+
+        // Send animation: four key frames over a stand-in preview and terminal.
+        guard sendFrames else { return }
+        let size = CGSize(width: 640, height: 250)
+        let source = CGRect(x: 36, y: 70, width: 180, height: 120)
+        let target = CGRect(x: 420, y: 40, width: 190, height: 150)
+        let scene = SendScene(theme: theme, size: size, source: source, to: CGPoint(x: target.midX, y: target.midY), target: target)
+        for (index, time) in scene.keyTimes.enumerated() {
+            scene.apply(time)
+            write(scene: scene, size: size, source: source, target: target, theme: theme,
+                  to: dir.appendingPathComponent("theme-\(name)-send-\(index + 1).png"))
+        }
+    }
+
+    static func write(view: NSView?, to url: URL, scale: CGFloat = 2) {
+        guard let view else { return }
+        view.window?.layoutIfNeeded()
+        view.layoutSubtreeIfNeeded()
+        let size = view.bounds.size
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+        rep.size = size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        print("\(url.lastPathComponent) \(Int(size.width))x\(Int(size.height)) @\(Int(scale))x")
+    }
+
+    /// Renders the scene's layers over a plain backdrop in the theme's mood.
+    private static func write(scene: SendScene, size: CGSize, source: CGRect, target: CGRect, theme: AppTheme, to url: URL) {
+        let scale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        rep.size = size
+        let ctx = context.cgContext
+        ctx.scaleBy(x: scale, y: scale)
+        let backdrop: NSColor, card: NSColor, terminal: NSColor
+        switch theme {
+        case .system: (backdrop, card, terminal) = (NSColor(hex: 0xe6e6eb), .white, NSColor(hex: 0x1c1c1e))
+        case .quiver: (backdrop, card, terminal) = (NSColor(hex: 0xd9bd97), NSColor(hex: 0xfffaf2), NSColor(hex: 0x2a1c12))
+        case .nock: (backdrop, card, terminal) = (NSColor(hex: 0xa9a2f2), .white, NSColor(hex: 0x1c1c1e))
+        case .tracer: (backdrop, card, terminal) = (NSColor(hex: 0x07110e), NSColor(hex: 0x0d1f19), NSColor(hex: 0x06120e))
+        case .pewpew: (backdrop, card, terminal) = (NSColor(hex: 0x2a0a52), .white, NSColor(hex: 0x12021f))
+        }
+        ctx.setFillColor(backdrop.cgColor)
+        ctx.fill(CGRect(origin: .zero, size: size))
+        ctx.addPath(ThemeArt.roundedPath(source, radius: 10))
+        ctx.setFillColor(card.cgColor)
+        ctx.fillPath()
+        ctx.addPath(ThemeArt.roundedPath(target, radius: 10))
+        ctx.setFillColor(terminal.cgColor)
+        ctx.fillPath()
+        scene.root.render(in: ctx)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        print(url.lastPathComponent)
+    }
+}

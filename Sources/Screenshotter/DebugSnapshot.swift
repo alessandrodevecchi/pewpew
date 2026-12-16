@@ -27,25 +27,14 @@ enum DebugSnapshot {
 
             if let image = NSImage(contentsOf: sample) {
                 let panel = PreviewPanel(fileURL: sample, image: image)
-                (panel.contentView as? PreviewContentView)?.showHoverControlsForSnapshot()
+                panel.card.showHoverControlsForSnapshot()
                 write(panel, to: dir.appendingPathComponent("preview-\(name).png"))
                 let small = PreviewPanel(fileURL: sample, image: NSImage(size: NSSize(width: 300, height: 900)))
-                (small.contentView as? PreviewContentView)?.showHoverControlsForSnapshot()
+                small.card.showHoverControlsForSnapshot()
                 write(small, to: dir.appendingPathComponent("preview-narrow-\(name).png"))
             }
         }
-        NSApp.appearance = NSAppearance(named: .aqua)
-        if let image = NSImage(contentsOf: sample) {
-            for theme in AppTheme.allCases {
-                Theme.current = theme
-                let panel = PreviewPanel(fileURL: sample, image: image)
-                (panel.contentView as? PreviewContentView)?.showHoverControlsForSnapshot()
-                write(panel, to: dir.appendingPathComponent("theme-\(theme.rawValue)-preview.png"))
-                let pin = PinWindow(fileURL: sample, image: image)
-                pin.setContentSize(NSSize(width: 420, height: pin.frame.height * 420 / pin.frame.width))
-                write(pin, to: dir.appendingPathComponent("theme-\(theme.rawValue)-pin.png"))
-            }
-        }
+        snapshotObjects(dir: dir, sample: sample)
         return true
     }
 
