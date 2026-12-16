@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var areaHotkey: GlobalHotkey!
     private var windowHotkey: GlobalHotkey!
     private var textHotkey: GlobalHotkey!
+    private var sendHotkey: GlobalHotkey!
     private var settingsWindow: SettingsWindowController?
     private var hotkeyProblems: [String] = []
     private var cleanupTimer: Timer?
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         areaHotkey = GlobalHotkey(id: 1) { [weak self] in self?.capture(.area) }
         windowHotkey = GlobalHotkey(id: 2) { [weak self] in self?.capture(.window) }
         textHotkey = GlobalHotkey(id: 3) { [weak self] in self?.capture(.area, thenCopyText: true) }
+        sendHotkey = GlobalHotkey(id: 4) { [weak self] in self?.sendLatest() }
         registerHotkeys()
 
         cleanUp()
@@ -42,12 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let area = menu.addItem(withTitle: "Capture Area  \(settings.areaHotkey.displayString)", action: #selector(captureArea), keyEquivalent: "")
-        area.target = self
-        let window = menu.addItem(withTitle: "Capture Window  \(settings.windowHotkey.displayString)", action: #selector(captureWindow), keyEquivalent: "")
-        window.target = self
-        let text = menu.addItem(withTitle: "Capture Text  \(settings.textHotkey.displayString)", action: #selector(captureText), keyEquivalent: "")
-        text.target = self
+        func title(_ base: String, _ key: Hotkey?) -> String { key.map { "\(base)  \($0.displayString)" } ?? base }
+        menu.addItem(withTitle: title("Capture Area", settings.areaHotkey), action: #selector(captureArea), keyEquivalent: "").target = self
+        menu.addItem(withTitle: title("Capture Window", settings.windowHotkey), action: #selector(captureWindow), keyEquivalent: "").target = self
+        menu.addItem(withTitle: title("Capture Text", settings.textHotkey), action: #selector(captureText), keyEquivalent: "").target = self
+        if HerdrSender.isAvailable {
+            menu.addItem(withTitle: title("Send Latest to Herdr", settings.sendLatestHotkey), action: #selector(sendLatestTapped), keyEquivalent: "").target = self
+        }
 
         if !hotkeyProblems.isEmpty {
             let warning = menu.addItem(withTitle: "Shortcut unavailable: \(hotkeyProblems.joined(separator: ", "))", action: #selector(openSettings), keyEquivalent: "")
@@ -117,6 +120,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc private func sendLatestTapped() { sendLatest() }
+
+    /// Sends the newest preview, or the newest capture when no preview is open, to the
+    /// focused Herdr agent, wherever the keyboard focus is.
+    private func sendLatest() {
+        guard HerdrSender.isAvailable else {
+            Toast.show("Herdr not found")
+            return
+        }
+        previews.sendLatest(fallback: recentCaptures(limit: 1).first)
+    }
+
     @objc private func reopenCapture(_ sender: NSMenuItem) {
         if let url = sender.representedObject as? URL { previews.show(url) }
     }
@@ -159,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func apply(_ new: Settings) {
         let hotkeysChanged = new.areaHotkey != settings.areaHotkey || new.windowHotkey != settings.windowHotkey
-            || new.textHotkey != settings.textHotkey
+            || new.textHotkey != settings.textHotkey || new.sendLatestHotkey != settings.sendLatestHotkey
         let cornerChanged = new.previewCorner != settings.previewCorner || new.previewPlacement != settings.previewPlacement
         settings = new
         settingsStore.save(new)
@@ -171,7 +186,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func registerHotkeys() {
         hotkeyProblems = []
         var used: [Hotkey] = []
-        for (hotkey, key) in [(areaHotkey!, settings.areaHotkey), (windowHotkey!, settings.windowHotkey), (textHotkey!, settings.textHotkey)] {
+        let pairs: [(GlobalHotkey, Hotkey?)] = [
+            (areaHotkey, settings.areaHotkey), (windowHotkey, settings.windowHotkey),
+            (textHotkey, settings.textHotkey), (sendHotkey, settings.sendLatestHotkey),
+        ]
+        for (hotkey, key) in pairs {
+            guard let key else {
+                hotkey.unregister()
+                continue
+            }
             if used.contains(key) {
                 hotkey.unregister()
                 hotkeyProblems.append("\(key.displayString) used twice")

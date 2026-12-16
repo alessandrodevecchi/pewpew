@@ -153,6 +153,21 @@ final class PreviewManager: PreviewPanelDelegate {
         alert.runModal()
     }
 
+    /// Sends the newest open preview, else `fallback`, to the focused Herdr agent.
+    func sendLatest(fallback: URL?) {
+        if let panel = panels.last {
+            previewDidRequestSend(panel, to: nil, announce: true)
+            return
+        }
+        guard let url = fallback else {
+            Toast.show("No capture to send")
+            return
+        }
+        HerdrSender.send(url, to: nil) { [weak self] error in
+            if let error { self?.alert("Could not send to Herdr", error) } else { Toast.show("Sent to Herdr") }
+        }
+    }
+
     // MARK: PreviewPanelDelegate
 
     func previewDidRequestClose(_ panel: PreviewPanel) { close(panel) }
@@ -172,13 +187,19 @@ final class PreviewManager: PreviewPanelDelegate {
     }
 
     func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?) {
+        previewDidRequestSend(panel, to: terminal, announce: false)
+    }
+
+    /// `announce`: show a toast on success, for sends started away from the preview.
+    private func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?, announce: Bool) {
         HerdrSender.send(panel.fileURL, to: terminal) { [weak self] error in
             guard let self else { return }
             if let error {
                 self.alert("Could not send to Herdr", error)
-            } else if self.settings().closeAfterDrag {
-                self.close(panel)
+                return
             }
+            if announce { Toast.show("Sent to Herdr") }
+            if self.settings().closeAfterDrag { self.close(panel) }
         }
     }
 

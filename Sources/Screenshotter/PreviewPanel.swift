@@ -184,7 +184,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
     override func mouseExited(with event: NSEvent) {
         buttons.isHidden = true
         tools.isHidden = true
-        grip.isHidden = true
+        if !grip.isDragging { grip.isHidden = true }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -283,8 +283,8 @@ final class PreviewContentView: NSView, NSDraggingSource {
 @MainActor
 final class MoveGripView: NSView {
     var onMoved: (() -> Void)?
-    private var start: NSPoint?
-    private var origin: NSPoint = .zero
+    /// True while the user drags; the preview keeps the grip visible meanwhile.
+    private(set) var isDragging = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -308,22 +308,22 @@ final class MoveGripView: NSView {
         }
     }
 
+    /// Follows the pointer until the button is released, even when the pointer leaves the
+    /// preview. Hiding the grip on mouse-exit used to end the drag early.
     override func mouseDown(with event: NSEvent) {
-        start = NSEvent.mouseLocation
-        origin = window?.frame.origin ?? .zero
+        guard let window else { return }
+        let start = NSEvent.mouseLocation
+        let origin = window.frame.origin
+        isDragging = true
         NSCursor.closedHand.push()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let start else { return }
-        let p = NSEvent.mouseLocation
-        window?.setFrameOrigin(NSPoint(x: origin.x + p.x - start.x, y: origin.y + p.y - start.y))
-    }
-
-    override func mouseUp(with event: NSEvent) {
+        window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) { event, stop in
+            guard let event else { return }
+            let p = NSEvent.mouseLocation
+            window.setFrameOrigin(NSPoint(x: origin.x + p.x - start.x, y: origin.y + p.y - start.y))
+            if event.type == .leftMouseUp { stop.pointee = true }
+        }
         NSCursor.pop()
-        defer { start = nil }
-        guard let start else { return }
+        isDragging = false
         let p = NSEvent.mouseLocation
         if hypot(p.x - start.x, p.y - start.y) > 2 { onMoved?() }
     }

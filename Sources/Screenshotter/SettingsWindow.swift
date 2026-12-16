@@ -3,13 +3,14 @@ import ServiceManagement
 import ScreenshotterCore
 
 /// Button that records a shortcut: click it, then press the new combination.
+/// Delete while recording removes the shortcut.
 @MainActor
 final class HotkeyRecorderButton: NSButton {
-    var hotkey: Hotkey { didSet { refreshTitle() } }
-    var onChange: ((Hotkey) -> Void)?
+    var hotkey: Hotkey? { didSet { refreshTitle() } }
+    var onChange: ((Hotkey?) -> Void)?
     private var monitor: Any?
 
-    init(hotkey: Hotkey) {
+    init(hotkey: Hotkey?) {
         self.hotkey = hotkey
         super.init(frame: .zero)
         bezelStyle = .rounded
@@ -20,11 +21,19 @@ final class HotkeyRecorderButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func refreshTitle() { title = hotkey.displayString }
+    private func refreshTitle() { title = hotkey?.displayString ?? "None" }
+
+    @objc func clearTapped() { clear() }
+
+    func clear() {
+        stopRecording()
+        hotkey = nil
+        onChange?(nil)
+    }
 
     @objc private func startRecording() {
         guard monitor == nil else { return }
-        title = "Press keys… (Esc cancels)"
+        title = "Press keys… (Esc cancels, ⌫ removes)"
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Copy the plain values out: NSEvent is not Sendable.
             let keyCode = event.keyCode
@@ -41,6 +50,10 @@ final class HotkeyRecorderButton: NSButton {
     private func handleRecorded(keyCode: UInt16, modifiers: UInt) {
         if keyCode == 53 { // Esc
             stopRecording()
+            return
+        }
+        if keyCode == 51, modifiers == 0 { // Delete: no shortcut
+            clear()
             return
         }
         let candidate = Hotkey(keyCode: UInt32(keyCode), modifiers: modifiers)
@@ -89,12 +102,10 @@ final class SettingsWindowController: NSWindowController {
     private func commit() { onChange(settings) }
 
     private func buildUI() {
-        let area = HotkeyRecorderButton(hotkey: settings.areaHotkey)
-        area.onChange = { [weak self] key in self?.settings.areaHotkey = key; self?.commit() }
-        let window = HotkeyRecorderButton(hotkey: settings.windowHotkey)
-        window.onChange = { [weak self] key in self?.settings.windowHotkey = key; self?.commit() }
-        let text = HotkeyRecorderButton(hotkey: settings.textHotkey)
-        text.onChange = { [weak self] key in self?.settings.textHotkey = key; self?.commit() }
+        let area = hotkeyRow(settings.areaHotkey) { $0.areaHotkey = $1 }
+        let window = hotkeyRow(settings.windowHotkey) { $0.windowHotkey = $1 }
+        let text = hotkeyRow(settings.textHotkey) { $0.textHotkey = $1 }
+        let send = hotkeyRow(settings.sendLatestHotkey) { $0.sendLatestHotkey = $1 }
 
         folderLabel.stringValue = settings.saveFolder
         folderLabel.lineBreakMode = .byTruncatingMiddle
@@ -145,6 +156,7 @@ final class SettingsWindowController: NSWindowController {
             [NSTextField(labelWithString: "Capture area:"), area],
             [NSTextField(labelWithString: "Capture window:"), window],
             [NSTextField(labelWithString: "Capture text (OCR):"), text],
+            [NSTextField(labelWithString: "Send latest to Herdr:"), send],
             [NSTextField(labelWithString: "After capture:"), afterRow],
             [NSTextField(labelWithString: "Save to:"), folderRow],
             [NSTextField(labelWithString: "Keep unsaved captures:"), retention],
@@ -209,6 +221,25 @@ final class SettingsWindowController: NSWindowController {
             settings.previewPlacement = .nearCapture
         }
         commit()
+    }
+
+    /// Recorder plus a button that removes the shortcut.
+    private func hotkeyRow(_ key: Hotkey?, _ apply: @escaping (inout Settings, Hotkey?) -> Void) -> NSView {
+        let recorder = HotkeyRecorderButton(hotkey: key)
+        recorder.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
+        recorder.onChange = { [weak self] key in
+            guard let self else { return }
+            apply(&self.settings, key)
+            self.commit()
+        }
+        let clear = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Remove shortcut")!,
+                             target: recorder, action: #selector(HotkeyRecorderButton.clearTapped))
+        clear.isBordered = false
+        clear.contentTintColor = .tertiaryLabelColor
+        clear.toolTip = "Remove the shortcut"
+        let row = NSStackView(views: [recorder, clear])
+        row.spacing = 4
+        return row
     }
 
     private var checkboxActions: [ObjectIdentifier: (inout Settings, Bool) -> Void] = [:]

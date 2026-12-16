@@ -25,6 +25,8 @@ public struct Hotkey: Codable, Equatable, Sendable {
     public static let defaultWindowCapture = Hotkey(keyCode: 23, modifiers: option | shift | command)
     /// `⌥⇧⌘2`: select an area and copy its text.
     public static let defaultTextCapture = Hotkey(keyCode: 19, modifiers: option | shift | command)
+    /// `⌥⇧⌘1`: send the latest capture to the focused Herdr agent.
+    public static let defaultSendLatest = Hotkey(keyCode: 18, modifiers: option | shift | command)
 
     /// A shortcut needs at least one of Command, Control or Option, so typing never triggers it.
     public var isValid: Bool {

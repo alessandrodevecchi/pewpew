@@ -55,4 +55,18 @@ import Testing
         #expect(partial.retentionDays == 3)
         #expect(partial.areaHotkey == Hotkey.defaultAreaCapture)
     }
+
+    @Test func clearedShortcutStaysClearedAfterReload() throws {
+        let suite = "screenshotter.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        var settings = Settings.default
+        settings.textHotkey = nil
+        store.save(settings)
+        let loaded = store.load()
+        #expect(loaded.textHotkey == nil)
+        #expect(loaded.areaHotkey == Hotkey.defaultAreaCapture)
+        #expect(loaded.sendLatestHotkey == Hotkey.defaultSendLatest)
+    }
 }

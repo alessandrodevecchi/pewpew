@@ -24,9 +24,11 @@ public enum PreviewPlacement: String, Codable, CaseIterable, Sendable {
 
 /// User settings. Stored as one JSON value so that new fields get defaults on upgrade.
 public struct Settings: Codable, Equatable, Sendable {
-    public var areaHotkey: Hotkey
-    public var windowHotkey: Hotkey
-    public var textHotkey: Hotkey
+    /// Shortcuts; `nil` leaves the command without one.
+    public var areaHotkey: Hotkey?
+    public var windowHotkey: Hotkey?
+    public var textHotkey: Hotkey?
+    public var sendLatestHotkey: Hotkey?
     /// Folder for "Save". `~` is expanded when used.
     public var saveFolder: String
     /// Days a temporary capture is kept. 0 keeps captures forever.
@@ -54,6 +56,7 @@ public struct Settings: Codable, Equatable, Sendable {
         areaHotkey: .defaultAreaCapture,
         windowHotkey: .defaultWindowCapture,
         textHotkey: .defaultTextCapture,
+        sendLatestHotkey: .defaultSendLatest,
         saveFolder: "~/Pictures/Screenshots",
         retentionDays: 7,
         previewCorner: .bottomLeft,
@@ -70,7 +73,8 @@ public struct Settings: Codable, Equatable, Sendable {
     )
 
     public init(
-        areaHotkey: Hotkey, windowHotkey: Hotkey, textHotkey: Hotkey, saveFolder: String, retentionDays: Int,
+        areaHotkey: Hotkey?, windowHotkey: Hotkey?, textHotkey: Hotkey?, sendLatestHotkey: Hotkey? = nil,
+        saveFolder: String, retentionDays: Int,
         previewCorner: PreviewCorner, autoCloseSeconds: Int, closeAfterDrag: Bool, playSound: Bool,
         previewPlacement: PreviewPlacement = .corner, showPreview: Bool = true, copyAfterCapture: Bool = false,
         saveAfterCapture: Bool = false, openEditorAfterCapture: Bool = false, windowShadow: Bool = true,
@@ -79,6 +83,7 @@ public struct Settings: Codable, Equatable, Sendable {
         self.areaHotkey = areaHotkey
         self.windowHotkey = windowHotkey
         self.textHotkey = textHotkey
+        self.sendLatestHotkey = sendLatestHotkey
         self.saveFolder = saveFolder
         self.retentionDays = retentionDays
         self.previewCorner = previewCorner
@@ -98,9 +103,16 @@ public struct Settings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Settings.default
-        areaHotkey = try c.decodeIfPresent(Hotkey.self, forKey: .areaHotkey) ?? d.areaHotkey
-        windowHotkey = try c.decodeIfPresent(Hotkey.self, forKey: .windowHotkey) ?? d.windowHotkey
-        textHotkey = try c.decodeIfPresent(Hotkey.self, forKey: .textHotkey) ?? d.textHotkey
+        // A missing key gets the default; an explicit null means "no shortcut".
+        func hotkey(_ key: CodingKeys, _ fallback: Hotkey?) throws -> Hotkey? {
+            guard c.contains(key) else { return fallback }
+            if try c.decodeNil(forKey: key) { return nil }
+            return try c.decode(Hotkey.self, forKey: key)
+        }
+        areaHotkey = try hotkey(.areaHotkey, d.areaHotkey)
+        windowHotkey = try hotkey(.windowHotkey, d.windowHotkey)
+        textHotkey = try hotkey(.textHotkey, d.textHotkey)
+        sendLatestHotkey = try hotkey(.sendLatestHotkey, d.sendLatestHotkey)
         saveFolder = try c.decodeIfPresent(String.self, forKey: .saveFolder) ?? d.saveFolder
         retentionDays = try c.decodeIfPresent(Int.self, forKey: .retentionDays) ?? d.retentionDays
         previewCorner = try c.decodeIfPresent(PreviewCorner.self, forKey: .previewCorner) ?? d.previewCorner
@@ -114,6 +126,35 @@ public struct Settings: Codable, Equatable, Sendable {
         openEditorAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .openEditorAfterCapture) ?? d.openEditorAfterCapture
         windowShadow = try c.decodeIfPresent(Bool.self, forKey: .windowShadow) ?? d.windowShadow
         ocrJoinLines = try c.decodeIfPresent(Bool.self, forKey: .ocrJoinLines) ?? d.ocrJoinLines
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case areaHotkey, windowHotkey, textHotkey, sendLatestHotkey, saveFolder, retentionDays, previewCorner
+        case autoCloseSeconds, closeAfterDrag, playSound, previewPlacement, showPreview, copyAfterCapture
+        case saveAfterCapture, openEditorAfterCapture, windowShadow, ocrJoinLines
+    }
+
+    // Written by hand so that a cleared shortcut is stored as null, not left out (which
+    // would bring the default back on the next load).
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(areaHotkey, forKey: .areaHotkey)
+        try c.encode(windowHotkey, forKey: .windowHotkey)
+        try c.encode(textHotkey, forKey: .textHotkey)
+        try c.encode(sendLatestHotkey, forKey: .sendLatestHotkey)
+        try c.encode(saveFolder, forKey: .saveFolder)
+        try c.encode(retentionDays, forKey: .retentionDays)
+        try c.encode(previewCorner, forKey: .previewCorner)
+        try c.encode(autoCloseSeconds, forKey: .autoCloseSeconds)
+        try c.encode(closeAfterDrag, forKey: .closeAfterDrag)
+        try c.encode(playSound, forKey: .playSound)
+        try c.encode(previewPlacement, forKey: .previewPlacement)
+        try c.encode(showPreview, forKey: .showPreview)
+        try c.encode(copyAfterCapture, forKey: .copyAfterCapture)
+        try c.encode(saveAfterCapture, forKey: .saveAfterCapture)
+        try c.encode(openEditorAfterCapture, forKey: .openEditorAfterCapture)
+        try c.encode(windowShadow, forKey: .windowShadow)
+        try c.encode(ocrJoinLines, forKey: .ocrJoinLines)
     }
 
     /// `saveFolder` with `~` expanded.
