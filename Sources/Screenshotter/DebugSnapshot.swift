@@ -26,7 +26,7 @@ enum DebugSnapshot {
                 write(window, to: dir.appendingPathComponent("editor-min-\(name).png"))
             }
 
-            if let image = NSImage(contentsOf: sample) {
+            if let image = PreviewPanel.thumbnail(of: sample) {
                 let panel = PreviewPanel(fileURL: sample, image: image)
                 panel.card.showHoverControlsForSnapshot()
                 write(panel, to: dir.appendingPathComponent("preview-\(name).png"))

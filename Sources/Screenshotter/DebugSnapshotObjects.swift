@@ -6,15 +6,15 @@ import ScreenshotterCore
 /// the send animation, per theme, at 2x.
 extension DebugSnapshot {
     static func snapshotObjects(dir: URL, sample: URL) {
-        guard let image = NSImage(contentsOf: sample) else { return }
+        guard let image = NSImage(contentsOf: sample), let thumb = PreviewPanel.thumbnail(of: sample) else { return }
         for theme in AppTheme.allCases {
             Theme.current = theme
             NSApp.appearance = NSAppearance(named: .aqua)
-            snapshot(theme, suffix: "", dir: dir, sample: sample, image: image)
+            snapshot(theme, suffix: "", dir: dir, sample: sample, image: image, thumb: thumb)
             // System and Nock follow the system appearance; the other themes have one look.
             if theme == .system || theme == .nock {
                 NSApp.appearance = NSAppearance(named: .darkAqua)
-                snapshot(theme, suffix: "-dark", dir: dir, sample: sample, image: image, sendFrames: false)
+                snapshot(theme, suffix: "-dark", dir: dir, sample: sample, image: image, thumb: thumb, sendFrames: false)
             }
         }
         NSApp.appearance = NSAppearance(named: .aqua)
@@ -32,7 +32,7 @@ extension DebugSnapshot {
         Theme.current = .system
     }
 
-    private static func snapshot(_ theme: AppTheme, suffix: String, dir: URL, sample: URL, image: NSImage, sendFrames: Bool = true) {
+    private static func snapshot(_ theme: AppTheme, suffix: String, dir: URL, sample: URL, image: NSImage, thumb: NSImage, sendFrames: Bool = true) {
         let name = theme.rawValue + suffix
 
         // Pin: the image area 360 pt wide, as "PIN 03" to show the running number.
@@ -44,10 +44,10 @@ extension DebugSnapshot {
 
         // Preview with its hover controls, with and without room for the big send button.
         PreviewContentView.alwaysShowsSend = true
-        let preview = PreviewPanel(fileURL: sample, image: image)
+        let preview = PreviewPanel(fileURL: sample, image: thumb)
         preview.card.showHoverControlsForSnapshot()
         write(view: preview.contentView, to: dir.appendingPathComponent("theme-\(name)-preview.png"))
-        let idle = PreviewPanel(fileURL: sample, image: image)
+        let idle = PreviewPanel(fileURL: sample, image: thumb)
         write(view: idle.contentView, to: dir.appendingPathComponent("theme-\(name)-preview-idle.png"))
         let short = PreviewPanel(fileURL: sample, image: NSImage(size: NSSize(width: 700, height: 90)))
         short.card.showHoverControlsForSnapshot()

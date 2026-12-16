@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import ScreenshotterCore
 
 /// Actions a preview asks its owner to perform.
@@ -83,6 +84,37 @@ final class PreviewPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
 
+    /// The capture scaled down to at most `maxPixels` on its long side, about twice the
+    /// largest card, decoded in memory only: the file stays the only full-size copy. The
+    /// image keeps the capture's size in points, so the card is laid out as for the full
+    /// image. Copy, edit and pin read the full image from the file when needed.
+    static func thumbnail(of url: URL, maxPixels: Int = 560) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              var width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              var height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width > 0, height > 0
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        // Points as NSImage counts them: pixels at 72 dpi, so a 144 dpi Retina capture is
+        // half its pixel size.
+        let dpiX = (props[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue ?? 72
+        let dpiY = (props[kCGImagePropertyDPIHeight] as? NSNumber)?.doubleValue ?? 72
+        width *= 72 / (dpiX > 0 ? dpiX : 72)
+        height *= 72 / (dpiY > 0 ? dpiY : 72)
+        // Orientations 5 to 8 turn the image a quarter.
+        if let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue, orientation >= 5 {
+            swap(&width, &height)
+        }
+        return NSImage(cgImage: thumb, size: NSSize(width: width, height: height))
+    }
+
     static func thumbSize(for size: NSSize) -> NSSize {
         guard size.width > 0, size.height > 0 else { return maxThumb }
         let scale = min(maxThumb.width / size.width, maxThumb.height / size.height, 1)
@@ -122,7 +154,8 @@ final class PreviewPanel: NSPanel {
     }
 }
 
-/// Thumbnail plus hover controls. Dragging the thumbnail drags the file.
+/// Thumbnail plus hover controls. Dragging the thumbnail drags the file. `image` is the
+/// scaled-down copy from `PreviewPanel.thumbnail(of:)`.
 ///
 /// On hover the capture dims and the controls appear as in the mockups: close, move and
 /// pin along the top, send in the middle, copy, save, annotate and OCR along the bottom.

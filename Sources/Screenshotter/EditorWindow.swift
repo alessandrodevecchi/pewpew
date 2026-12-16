@@ -494,7 +494,7 @@ final class DragOutView: NSView, NSDraggingSource {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let url = provider(), let image = NSImage(contentsOf: url) else { return }
+        guard let url = provider(), let image = PreviewPanel.thumbnail(of: url) else { return }
         self.url = url
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         let thumb = PreviewPanel.thumbSize(for: image.size)

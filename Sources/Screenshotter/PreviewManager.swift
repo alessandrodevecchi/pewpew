@@ -29,7 +29,7 @@ final class PreviewManager: PreviewPanelDelegate {
     /// `origin`: exact place for the preview, used when it replaces a moved preview.
     @discardableResult
     func show(_ url: URL, near point: NSPoint? = nil, origin: NSPoint? = nil) -> PreviewPanel? {
-        guard let image = NSImage(contentsOf: url) else { return nil }
+        guard let image = PreviewPanel.thumbnail(of: url) else { return nil }
         let panel = PreviewPanel(fileURL: url, image: image)
         panel.previewDelegate = self
         panels.append(panel)
