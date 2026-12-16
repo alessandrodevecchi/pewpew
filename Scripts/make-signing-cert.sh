@@ -9,7 +9,7 @@
 # One step asks for the login keychain password (system prompt).
 set -euo pipefail
 
-CN="Screenshotter Local"
+CN="PewPew Local"
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
 if security find-identity -p codesigning 2>/dev/null | grep -q "$CN"; then
@@ -34,10 +34,10 @@ echo "==> Generating a self-signed code signing certificate"
   -addext "extendedKeyUsage=critical,codeSigning" >/dev/null 2>&1
 
 "$OPENSSL" pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
-  -out "$TMP/cert.p12" -name "$CN" -passout pass:screenshotter >/dev/null 2>&1
+  -out "$TMP/cert.p12" -name "$CN" -passout pass:pewpew >/dev/null 2>&1
 
 echo "==> Importing into the login keychain (codesign may use it)"
-security import "$TMP/cert.p12" -k "$KEYCHAIN" -P screenshotter -T /usr/bin/codesign >/dev/null
+security import "$TMP/cert.p12" -k "$KEYCHAIN" -P pewpew -T /usr/bin/codesign >/dev/null
 
 echo "==> Allowing codesign to use the key (enter the keychain password if asked)"
 security set-key-partition-list -S apple-tool:,apple: -s -l "$CN" "$KEYCHAIN" >/dev/null 2>&1 || {

@@ -1,6 +1,6 @@
-# Screenshotter
+# PewPew
 
-Screenshotter (working name) is a macOS menu bar app that takes a screenshot and shows it in a floating preview you can drag straight into any app: a terminal, Slack, an email or a browser. You don't need to save the capture first.
+PewPew is a macOS menu bar app that takes a screenshot and shows it in a floating preview you can drag straight into any app: a terminal, Slack, an email or a browser. You don't need to save the capture first.
 
 Temporary captures live in `~/Library/Caches`, outside any app sandbox. Coding agents running in terminals can therefore read the image path they receive, without Full Disk Access.
 
