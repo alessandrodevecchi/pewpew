@@ -53,6 +53,13 @@ extension DebugSnapshot {
             hover.showHoverControlsForSnapshot()
             write(view: hover.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-hover-\(tone).png"))
         }
+        // One control held down (send), and the smallest pin of the frames that gained controls.
+        pin.pressControlForSnapshot(0)
+        write(view: pin.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-pressed.png"))
+        if frame == .plain || frame == .glass || frame == .metalBoard {
+            let small = PinWindow(fileURL: sample, image: NSImage(size: NSSize(width: 60, height: 40)), number: 12)
+            write(view: small.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-min.png"))
+        }
         if frame == .crt || frame == .handheld {
             pin.screenEffect = true
             write(view: pin.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-effect.png"))

@@ -215,7 +215,11 @@ final class PreviewButton: NSButton {
     private func drawSymbol(in rect: NSRect, pointSize: CGFloat, color: NSColor) {
         let weight: NSFont.Weight = theme == .pewpew ? .heavy : .medium
         let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight).applying(.init(paletteColors: [color]))
-        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
+        // Send has one glyph per theme, shared with the pins and the editor.
+        let glyph = symbol == "paperplane"
+            ? ThemeArt.sendGlyph(theme: theme, pointSize: pointSize, weight: weight, color: color)
+            : NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        guard let image = glyph else { return }
         let s = image.size
         image.draw(in: NSRect(x: (rect.midX - s.width / 2).rounded(), y: (rect.midY - s.height / 2).rounded(), width: s.width, height: s.height))
     }

@@ -344,6 +344,11 @@ final class PinWindow: NSPanel {
         set { frameView?.screenEffect = newValue }
     }
 
+    #if DEBUG
+    /// Draws the send, copy or close control (0, 1, 2) as pressed, for snapshots.
+    func pressControlForSnapshot(_ index: Int) { frameView?.pressControlForSnapshot(index) }
+    #endif
+
     /// Shows the close badge without a pointer over the pin, for snapshots.
     func showHoverControlsForSnapshot() { closeBadge?.isHidden = false }
 

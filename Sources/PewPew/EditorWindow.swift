@@ -173,7 +173,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         var actionViews: [NSView] = [beautify, spacer, drag]
         if HerdrSender.isAvailable {
-            actionViews.append(iconButton("paperplane", tip: "Send to the focused Herdr agent", action: #selector(sendTapped)))
+            let send = iconButton("paperplane", tip: "Send to the focused Herdr agent", action: #selector(sendTapped))
+            sendButton = send
+            actionViews.append(send)
         }
         actionViews += [cancel, copy, done]
         let actions = NSStackView(views: actionViews)
@@ -218,12 +220,16 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     /// Window frame, slider tint and swatch ring of the active theme. The controls restyle
     /// themselves; the canvas and the exported image never change with the theme.
     @objc private func applyTheme() {
+        // The theme's own send glyph: Quiver looses an arrow.
+        sendButton?.image = ThemeArt.sendGlyph()
         ChromeStyle.applyWindowChrome(window)
         let style = ChromeStyle.current
         for slider in [cornerSlider, paddingSlider] { slider.trackFillColor = style?.accent }
         dragOut?.updateFill()
         refreshSwatches()
     }
+
+    private weak var sendButton: NSButton?
 
     private func iconButton(_ symbol: String, tip: String, action: Selector) -> NSButton {
         let b = ChromeButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
