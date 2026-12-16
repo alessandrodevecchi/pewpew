@@ -49,12 +49,11 @@ enum HerdrSender {
 
         Task.detached {
             let error = Self.focusAndPaste(app: app, terminal: terminal)
+            // Report at once, so the preview closes as soon as the paste is done.
+            await MainActor.run { completion(error) }
             // Give Herdr time to read the clipboard before restoring it.
             try? await Task.sleep(for: .milliseconds(700))
-            await MainActor.run {
-                saved.restore()
-                completion(error)
-            }
+            await MainActor.run { saved.restore() }
         }
     }
 
