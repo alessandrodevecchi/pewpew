@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bundleIdentifier: Bundle.main.bundleIdentifier ?? "dev.screenshotter.app")
     private lazy var previews = PreviewManager(store: store, settings: { [unowned self] in self.settings })
     private var statusItem: NSStatusItem!
+    private let statusMenu = NSMenu()
     private var areaHotkey: GlobalHotkey!
     private var windowHotkey: GlobalHotkey!
     private var textHotkey: GlobalHotkey!
@@ -25,9 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Theme.menuBarImage()
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        statusMenu.delegate = self
+        configureStatusItem()
 
         areaHotkey = GlobalHotkey(id: 1) { [weak self] in self?.capture(.area) }
         windowHotkey = GlobalHotkey(id: 2) { [weak self] in self?.capture(.window) }
@@ -43,14 +43,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Menu
 
+    /// System shows the native menu. The themes replace it with a panel in their own style,
+    /// built from the same menu items.
+    private func configureStatusItem() {
+        ChromeMenuPanel.closeCurrent()
+        guard let button = statusItem.button else { return }
+        if ChromeStyle.current == nil {
+            statusItem.menu = statusMenu
+            button.action = nil
+        } else {
+            statusItem.menu = nil
+            button.target = self
+            button.action = #selector(toggleThemedMenu)
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        }
+    }
+
+    @objc private func toggleThemedMenu() {
+        guard let style = ChromeStyle.current, let button = statusItem.button else { return }
+        if !ChromeMenuPanel.isOpen { menuNeedsUpdate(statusMenu) }
+        ChromeMenuPanel.toggle(menu: statusMenu, style: style, button: button)
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        func title(_ base: String, _ key: Hotkey?) -> String { key.map { "\(base)  \($0.displayString)" } ?? base }
-        menu.addItem(withTitle: title("Capture Area", settings.areaHotkey), action: #selector(captureArea), keyEquivalent: "").target = self
-        menu.addItem(withTitle: title("Capture Window", settings.windowHotkey), action: #selector(captureWindow), keyEquivalent: "").target = self
-        menu.addItem(withTitle: title("Capture Text", settings.textHotkey), action: #selector(captureText), keyEquivalent: "").target = self
+        func add(_ title: String, _ key: Hotkey?, _ action: Selector) {
+            menu.addItem(ChromeMenuItem(title, shortcut: key?.displayString, action: action, target: self))
+        }
+        add("Capture Area", settings.areaHotkey, #selector(captureArea))
+        add("Capture Window", settings.windowHotkey, #selector(captureWindow))
+        add("Capture Text", settings.textHotkey, #selector(captureText))
         if HerdrSender.isAvailable {
-            menu.addItem(withTitle: title("Send Latest to Herdr", settings.sendLatestHotkey), action: #selector(sendLatestTapped), keyEquivalent: "").target = self
+            add("Send Latest to Herdr", settings.sendLatestHotkey, #selector(sendLatestTapped))
         }
 
         if !hotkeyProblems.isEmpty {
@@ -182,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if Theme.current != new.theme {
             Theme.current = new.theme
             statusItem.button?.image = Theme.menuBarImage()
+            configureStatusItem()
         }
         if hotkeysChanged { registerHotkeys() }
         if cornerChanged { previews.relayout() }

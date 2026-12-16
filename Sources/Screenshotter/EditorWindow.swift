@@ -16,16 +16,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private let onFinish: (URL, EditorExport) -> Void
     private let onClose: () -> Void
     private let canvas: CanvasView
-    private let toolControl = NSSegmentedControl()
+    private let toolControl = ChromeToolPicker(items: EditorTool.allCases.map { .init(symbol: $0.symbol, title: $0.title) })
     private var swatches: [NSButton] = []
     private let colorWell = NSColorWell()
-    private let fillPopup = NSPopUpButton()
-    private let widthPopup = NSPopUpButton()
-    private let backgroundPopup = NSPopUpButton()
+    private let fillPopup = ChromePopUpButton()
+    private let widthPopup = ChromePopUpButton()
+    private let backgroundPopup = ChromePopUpButton()
     private let cornerSlider = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let paddingSlider = NSSlider(value: 0.08, minValue: 0.02, maxValue: 0.25, target: nil, action: nil)
-    private let shadowCheck = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
-    private let expandCheck = NSButton(checkboxWithTitle: "Grow canvas", target: nil, action: nil)
+    private let shadowCheck = ChromeButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
+    private let expandCheck = ChromeButton(checkboxWithTitle: "Grow canvas", target: nil, action: nil)
+    private var dragOut: DragOutView?
     private var lastBackgroundIndex = 0
     private var deleteButton: NSButton?
     private var exported: (state: EditorState, beautify: BeautifyOptions, url: URL)?
@@ -53,6 +54,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
         buildUI()
         window.center()
+        NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: .themeChanged, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -65,15 +67,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     // MARK: UI
 
     private func buildUI() {
-        toolControl.segmentCount = EditorTool.allCases.count
-        toolControl.trackingMode = .selectOne
-        for tool in EditorTool.allCases {
-            let image = NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.title)?
-                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-            toolControl.setImage(image, forSegment: tool.rawValue)
-            toolControl.setToolTip(tool.title, forSegment: tool.rawValue)
-            toolControl.setWidth(32, forSegment: tool.rawValue)
-        }
         toolControl.selectedSegment = EditorTool.arrow.rawValue
         canvas.tool = .arrow
         toolControl.target = self
@@ -127,6 +120,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         }
         shadowCheck.controlSize = .small
         expandCheck.controlSize = .small
+        shadowCheck.kind = .checkbox
+        expandCheck.kind = .checkbox
         backgroundPopup.controlSize = .small
         cornerSlider.toolTip = "Rounded corners"
         paddingSlider.toolTip = "Padding"
@@ -139,27 +134,34 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
         let drag = DragOutView { [weak self] in self?.exportURL() }
         drag.onDropped = { [weak self] url in self?.finish(url, .dragged) }
-        let copy = NSButton(title: "Copy", target: self, action: #selector(copyTapped))
+        dragOut = drag
+        let copy = ChromeButton(title: "Copy", target: self, action: #selector(copyTapped))
         copy.keyEquivalent = "c"
         copy.keyEquivalentModifierMask = .command
         copy.controlSize = .large
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelTapped))
+        let cancel = ChromeButton(title: "Cancel", target: self, action: #selector(cancelTapped))
         cancel.controlSize = .large
-        let done = NSButton(title: "Done", target: self, action: #selector(doneTapped))
+        let done = ChromeButton(title: "Done", target: self, action: #selector(doneTapped))
         done.keyEquivalent = "\r"
         done.keyEquivalentModifierMask = .command
         done.toolTip = "Done (⌘↩)"
         done.bezelColor = .controlAccentColor
         done.controlSize = .large
+        copy.kind = .push
+        cancel.kind = .push
+        done.kind = .primary
 
-        let tools = NSStackView(views: [toolControl, palette, NSTextField(labelWithString: "Fill"), fillPopup, widthPopup, undo, redo, delete])
+        let fillLabel = ChromeLabel(labelWithString: "Fill")
+        fillLabel.role = .caption
+        let tools = NSStackView(views: [toolControl, palette, fillLabel, fillPopup, widthPopup, undo, redo, delete])
         tools.spacing = 8
         tools.setCustomSpacing(14, after: toolControl)
         tools.setCustomSpacing(14, after: palette)
 
-        let backgroundLabel = NSTextField(labelWithString: "Background")
+        let backgroundLabel = ChromeLabel(labelWithString: "Background")
         backgroundLabel.controlSize = .small
-        backgroundLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        backgroundLabel.pointSize = NSFont.smallSystemFontSize
+        backgroundLabel.role = .caption
         backgroundLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         let beautify = NSStackView(views: [
             backgroundLabel, backgroundPopup,
@@ -177,14 +179,18 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let actions = NSStackView(views: actionViews)
         actions.spacing = 8
 
+        // Toolbars sit on a card in the themes; for System the cards are invisible.
+        let toolsCard = ChromeCardView(views: [tools], padding: 8)
+        let actionsCard = ChromeCardView(views: [actions], padding: 8)
+        actionsCard.fillWidth()
         canvas.translatesAutoresizingMaskIntoConstraints = false
-        let root = NSStackView(views: [tools, canvas, actions])
+        let root = NSStackView(views: [toolsCard, canvas, actionsCard])
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 10
         root.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         root.translatesAutoresizingMaskIntoConstraints = false
-        let content = NSView()
+        let content = ChromeBackgroundView()
         content.addSubview(root)
         NSLayoutConstraint.activate([
             root.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -193,7 +199,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             root.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             canvas.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
             canvas.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            actions.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            actionsCard.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
         ])
         canvas.setContentHuggingPriority(.defaultLow, for: .vertical)
         window?.contentView = content
@@ -205,27 +211,40 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         canvas.onSelectionChanged = { [weak self] a in self?.selectionChanged(a) }
         canvas.onCancel = { [weak self] in self?.close() }
         canvas.onDone = { [weak self] in self?.doneTapped() }
+        for popup in [fillPopup, widthPopup, backgroundPopup] { popup.refreshChrome() }
+        applyTheme()
+    }
+
+    /// Window frame, slider tint and swatch ring of the active theme. The controls restyle
+    /// themselves; the canvas and the exported image never change with the theme.
+    @objc private func applyTheme() {
+        ChromeStyle.applyWindowChrome(window)
+        let style = ChromeStyle.current
+        for slider in [cornerSlider, paddingSlider] { slider.trackFillColor = style?.accent }
+        dragOut?.updateFill()
         refreshSwatches()
     }
 
     private func iconButton(_ symbol: String, tip: String, action: Selector) -> NSButton {
-        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
+        let b = ChromeButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
         b.toolTip = tip
         b.bezelStyle = .toolbar
+        b.kind = .icon
         return b
     }
 
     private func symbolLabel(_ symbol: String, tip: String) -> NSImageView {
-        let view = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!)
+        let view = ChromeSymbolView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!)
         view.toolTip = tip
-        view.contentTintColor = .secondaryLabelColor
+        view.refresh()
         return view
     }
 
     static let colorNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Black", "Gray", "White"]
 
     static func swatch(_ c: RGBA?, selected: Bool, size: CGFloat = 22) -> NSImage {
-        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+        let style = ChromeStyle.current
+        return NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             let circle = NSBezierPath(ovalIn: rect.insetBy(dx: size > 16 ? 4 : 2, dy: size > 16 ? 4 : 2))
             if let c {
                 NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a).setFill()
@@ -238,12 +257,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
                 slash.lineWidth = 1.5
                 slash.stroke()
             }
-            NSColor.separatorColor.setStroke()
+            (style?.controlBorder ?? .separatorColor).setStroke()
             circle.lineWidth = 1
             circle.stroke()
             if selected {
                 let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
-                NSColor.controlAccentColor.setStroke()
+                (style?.accent ?? .controlAccentColor).setStroke()
                 ring.lineWidth = 2
                 ring.stroke()
             }
@@ -434,20 +453,33 @@ final class DragOutView: NSView, NSDraggingSource {
         toolTip = "Drag the edited image into any app"
         updateFill()
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-        let icon = NSImageView(image: NSImage(systemSymbolName: "square.and.arrow.up.on.square", accessibilityDescription: "Drag out")!)
         icon.frame = bounds.insetBy(dx: 7, dy: 4)
         icon.autoresizingMask = [.width, .height]
         addSubview(icon)
+        updateFill()
         widthAnchor.constraint(equalToConstant: 34).isActive = true
         heightAnchor.constraint(equalToConstant: 26).isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    private let icon = NSImageView(image: NSImage(systemSymbolName: "square.and.arrow.up.on.square", accessibilityDescription: "Drag out")!)
     private var hovering = false { didSet { updateFill() } }
 
-    private func updateFill() {
-        layer?.backgroundColor = (hovering ? NSColor.tertiaryLabelColor : NSColor.quaternaryLabelColor).cgColor
+    func updateFill() {
+        if let style = ChromeStyle.current {
+            let fill = hovering ? (style.control.blended(withFraction: 0.25, of: style.accent) ?? style.control) : style.control
+            layer?.backgroundColor = fill.cgColor
+            layer?.borderColor = style.controlBorder.cgColor
+            layer?.borderWidth = style.controlBorderWidth
+            layer?.cornerRadius = style.controlRadius
+            icon.contentTintColor = style.controlText
+        } else {
+            layer?.backgroundColor = (hovering ? NSColor.tertiaryLabelColor : NSColor.quaternaryLabelColor).cgColor
+            layer?.borderWidth = 0
+            layer?.cornerRadius = 8
+            icon.contentTintColor = nil
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {

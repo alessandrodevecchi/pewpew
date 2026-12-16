@@ -46,6 +46,7 @@ enum DebugSnapshot {
                 write(pin, to: dir.appendingPathComponent("theme-\(theme.rawValue)-pin.png"))
             }
         }
+        DebugSnapshotChrome.run(dir: dir, sample: sample, scratch: scratch)
         return true
     }
 
