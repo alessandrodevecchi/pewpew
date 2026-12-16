@@ -12,27 +12,32 @@ set -euo pipefail
 CN="Screenshotter Local"
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
-if security find-identity -v -p codesigning 2>/dev/null | grep -q "$CN"; then
+if security find-identity -p codesigning 2>/dev/null | grep -q "$CN"; then
   echo "Identity \"$CN\" already exists. Nothing to do."
   exit 0
 fi
+
+# macOS LibreSSL writes PKCS#12 files that the Keychain can import. OpenSSL 3 and later
+# (for example from Homebrew) default to AES and PBKDF2, which `security import` rejects
+# with "MAC verification failed".
+OPENSSL=/usr/bin/openssl
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 echo "==> Generating a self-signed code signing certificate"
-openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+"$OPENSSL" req -x509 -newkey rsa:2048 -nodes -days 3650 \
   -keyout "$TMP/key.pem" -out "$TMP/cert.pem" \
   -subj "/CN=$CN" \
   -addext "basicConstraints=critical,CA:FALSE" \
   -addext "keyUsage=critical,digitalSignature" \
   -addext "extendedKeyUsage=critical,codeSigning" >/dev/null 2>&1
 
-openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
-  -out "$TMP/cert.p12" -name "$CN" -passout pass:talkietalkie >/dev/null 2>&1
+"$OPENSSL" pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
+  -out "$TMP/cert.p12" -name "$CN" -passout pass:screenshotter >/dev/null 2>&1
 
 echo "==> Importing into the login keychain (codesign may use it)"
-security import "$TMP/cert.p12" -k "$KEYCHAIN" -P talkietalkie -T /usr/bin/codesign >/dev/null
+security import "$TMP/cert.p12" -k "$KEYCHAIN" -P screenshotter -T /usr/bin/codesign >/dev/null
 
 echo "==> Allowing codesign to use the key (enter the keychain password if asked)"
 security set-key-partition-list -S apple-tool:,apple: -s -l "$CN" "$KEYCHAIN" >/dev/null 2>&1 || {
@@ -40,6 +45,6 @@ security set-key-partition-list -S apple-tool:,apple: -s -l "$CN" "$KEYCHAIN" >/
 }
 
 echo "==> Done. Available identities:"
-security find-identity -v -p codesigning | grep "$CN" || echo "   (verifica: $CN non trovata)"
+security find-identity -p codesigning | grep "$CN" || echo "   (identity $CN not found)"
 echo ""
 echo "Now rebuild with ./Scripts/relaunch.sh (it uses this identity)."

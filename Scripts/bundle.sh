@@ -43,7 +43,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 SIGN_ID="${SCREENSHOTTER_SIGN_ID:-}"
-if [ -z "$SIGN_ID" ] && security find-identity -v -p codesigning 2>/dev/null | grep -q "Screenshotter Local"; then
+if [ -z "$SIGN_ID" ] && security find-identity -p codesigning 2>/dev/null | grep -q "Screenshotter Local"; then
   SIGN_ID="Screenshotter Local"
 fi
 if [ -n "$SIGN_ID" ]; then
