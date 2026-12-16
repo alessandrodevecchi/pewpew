@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct SettingsTests {
     @Test func hotkeyDisplayUsesMenuOrder() {
-        #expect(Hotkey.defaultAreaCapture.displayString == "⌥⇧⌘4")
+        #expect(Hotkey.defaultAreaCapture.displayString == "⇧⌘2")
         let all = Hotkey(keyCode: 11, modifiers: Hotkey.command | Hotkey.shift | Hotkey.option | Hotkey.control)
         #expect(all.displayString == "⌃⌥⇧⌘B")
     }

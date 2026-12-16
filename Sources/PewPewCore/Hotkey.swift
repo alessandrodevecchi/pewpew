@@ -19,10 +19,10 @@ public struct Hotkey: Codable, Equatable, Sendable {
         self.modifiers = modifiers & Self.relevantModifiers
     }
 
-    /// `⌥⇧⌘4`. macOS already uses `⇧⌘3/4/5` and `⌃⇧⌘3/4/5` for its own screenshots.
-    public static let defaultAreaCapture = Hotkey(keyCode: 21, modifiers: option | shift | command)
-    /// `⌥⇧⌘5`.
-    public static let defaultWindowCapture = Hotkey(keyCode: 23, modifiers: option | shift | command)
+    /// `⇧⌘2`. macOS uses `⇧⌘3/4/5` and `⌃⇧⌘3/4/5` for its own screenshots, not `⇧⌘1/2`.
+    public static let defaultAreaCapture = Hotkey(keyCode: 19, modifiers: shift | command)
+    /// `⇧⌘1`.
+    public static let defaultWindowCapture = Hotkey(keyCode: 18, modifiers: shift | command)
     /// `⌥⇧⌘2`: select an area and copy its text.
     public static let defaultTextCapture = Hotkey(keyCode: 19, modifiers: option | shift | command)
     /// `⌥⇧⌘1`: send the latest capture to the focused Herdr agent.

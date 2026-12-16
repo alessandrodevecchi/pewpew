@@ -2,7 +2,7 @@
 
 **Screenshots go pew, so agents go brr.**
 
-PewPew is a tiny macOS menu bar app for people who talk to coding agents all day. Grab a piece of the screen, and a floating preview pops up. Drag it into a terminal, Slack, an email or a browser. Or hit `⌘↩` and a laser carries it straight to your Herdr agent. Pew.
+PewPew is a tiny macOS menu bar app for people who talk to coding agents all day. Grab a piece of the screen, and a floating preview pops up. Drag it into a terminal, Slack, an email or a browser. Or hit `⌘↩` and a laser carries it straight to your [Herdr](https://herdr.dev) agent. Pew.
 
 <p align="center"><img src="docs/images/send.jpg" alt="A capture flying to the Herdr agent as a laser shot" width="720"></p>
 
@@ -12,19 +12,14 @@ Captures stay on your Mac, in `~/Library/Caches`, outside any app sandbox. Agent
 
 <p align="center"><img src="docs/images/preview.png" alt="The floating preview with its actions" width="420"></p>
 
-## Documents
-
-- [Research](docs/research.md): why sandboxed tools break this workflow, and the commercial and open-source tools reviewed.
-- [Spec](docs/spec.md): what v0.1 and later versions do.
-- [Plan](docs/plan.md): phases, validation spikes, testing and decision log.
-
 ## Use
 
 | Shortcut | Action                                       |
 | -------- | -------------------------------------------- |
-| `⌥⇧⌘4`   | Capture an area (Space switches to a window) |
-| `⌥⇧⌘5`   | Capture a window                             |
+| `⇧⌘2`    | Capture an area (Space switches to a window) |
+| `⇧⌘1`    | Capture a window                             |
 | `⌥⇧⌘2`   | Capture an area and copy its text            |
+| `⌥⇧⌘1`   | Send the latest capture to Herdr             |
 
 Each capture appears as a floating preview. Drag it into any app, or hover it for these actions:
 
