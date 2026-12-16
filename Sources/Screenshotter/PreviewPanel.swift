@@ -373,20 +373,18 @@ final class PreviewContentView: NSView, NSDraggingSource {
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
         if HerdrSender.isAvailable {
-            let (focused, targets) = HerdrSender.targets()
             let sendItem = menu.addItem(withTitle: "Send to Herdr", action: nil, keyEquivalent: "")
             let sub = NSMenu()
-            if targets.isEmpty {
-                sub.addItem(withTitle: "No agents open in Herdr", action: nil, keyEquivalent: "").isEnabled = false
-            }
-            for t in targets {
-                let title = t.address == focused ? "\(t.label), focused" : t.label
-                let item = sub.addItem(withTitle: title, action: #selector(sendToTarget(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = t.address
-            }
+            sub.addItem(withTitle: "Looking for agents…", action: nil, keyEquivalent: "").isEnabled = false
             sendItem.submenu = sub
             menu.addItem(.separator())
+            // Asking Herdr runs two tools that can take seconds: the menu opens at once and
+            // the agents fill in when they arrive.
+            Task { [weak self, weak sub] in
+                let (focused, targets) = await Task.detached { HerdrSender.targets() }.value
+                guard let self, let sub else { return }
+                self.fillSendMenu(sub, focused: focused, targets: targets)
+            }
         }
         menu.addItem(withTitle: "Annotate and Beautify…", action: #selector(editTapped), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Copy Text (OCR)", action: #selector(ocrTapped), keyEquivalent: "").target = self
@@ -400,6 +398,19 @@ final class PreviewContentView: NSView, NSDraggingSource {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Close", action: #selector(closeTapped), keyEquivalent: "").target = self
         NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    private func fillSendMenu(_ sub: NSMenu, focused: String?, targets: [HerdrTerminal]) {
+        sub.removeAllItems()
+        if targets.isEmpty {
+            sub.addItem(withTitle: "No agents open in Herdr", action: nil, keyEquivalent: "").isEnabled = false
+        }
+        for t in targets {
+            let title = t.address == focused ? "\(t.label), focused" : t.label
+            let item = sub.addItem(withTitle: title, action: #selector(sendToTarget(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = t.address
+        }
     }
 
     @objc private func sendTapped() { if let panel { panel.previewDelegate?.previewDidRequestSend(panel, to: nil) } }
