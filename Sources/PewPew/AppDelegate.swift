@@ -1,5 +1,9 @@
 import AppKit
 import PewPewCore
+import os
+
+/// Capture timings, read with `log stream --predicate 'subsystem == "dev.pewpew.app"'`.
+private let perfLog = Logger(subsystem: "dev.pewpew.app", category: "perf")
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -135,16 +139,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         capturing = true
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         let url = store.newCaptureURL()
+        let start = ProcessInfo.processInfo.systemUptime
+        // The selection ends on mouse up inside screencapture: a global monitor sees it.
+        var selectionEnd: TimeInterval?
+        let mouseUp = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
+            selectionEnd = event.timestamp
+        }
         Capturer.capture(mode, to: url, playSound: settings.playSound, windowShadow: settings.windowShadow) { [weak self] result in
+            if let mouseUp { NSEvent.removeMonitor(mouseUp) }
             guard let self else { return }
             self.capturing = false
             guard let result else { return }
+            let exited = ProcessInfo.processInfo.systemUptime
             if thenCopyText {
                 TextRecognizer.copyText(from: result, joinLines: self.settings.ocrJoinLines)
             } else {
                 self.afterCapture(result, endedAt: NSEvent.mouseLocation)
+                DispatchQueue.main.async {
+                    let shown = ProcessInfo.processInfo.systemUptime
+                    let ms = { (a: TimeInterval, b: TimeInterval) in Int(((b - a) * 1000).rounded()) }
+                    let fromEnd = selectionEnd.map { "\(ms($0, shown)) ms" } ?? "n/a"
+                    perfLog.notice("capture: selection end to preview \(fromEnd, privacy: .public), screencapture exit to preview \(ms(exited, shown)) ms, total \(ms(start, shown)) ms")
+                }
             }
         }
+        perfLog.notice("capture: hotkey to screencapture launched \(Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())) ms")
     }
 
     /// Runs the "after capture" actions from the settings. `point` is where the selection
