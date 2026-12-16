@@ -26,7 +26,8 @@ DSYM=".build/$APP_NAME.dSYM"
 rm -rf "$DSYM"
 dsymutil "$BIN" -o "$DSYM"
 strip -o "$APP/Contents/MacOS/$APP_NAME" "$BIN"
-iconutil -c icns Assets/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+# Packed from Assets/AppIcon.iconset by Scripts/make-icns.py, smaller than iconutil output.
+cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
