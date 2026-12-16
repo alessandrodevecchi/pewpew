@@ -32,6 +32,16 @@ extension DebugSnapshot {
                 print("send-live \(theme.rawValue): frames=\(run?.frames ?? 0) seconds=\(String(format: "%.2f", run?.seconds ?? 0))")
             }
         }
+        if CommandLine.arguments.contains("--check-send-screens") {
+            // A shot from the leftmost display: one overlay per display it crosses.
+            let left = NSScreen.screens.min { $0.frame.minX < $1.frame.minX }!.frame
+            let source = NSRect(x: left.midX - 100, y: left.midY - 65, width: 200, height: 130)
+            _ = SendEffect.play(from: source)
+            let overlays = NSApp.windows.filter { $0.level == .statusBar && $0.isVisible }
+            print("send-screens target=\(SendEffect.herdrWindowFrame().map { NSStringFromRect($0) } ?? "none") source=\(NSStringFromRect(source))")
+            for w in overlays { print("  overlay \(NSStringFromRect(w.frame)) on \(w.screen?.localizedName ?? "?")") }
+            RunLoop.main.run(until: Date().addingTimeInterval(1.6))
+        }
         Theme.current = .system
     }
 

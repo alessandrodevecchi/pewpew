@@ -494,34 +494,49 @@ enum SendEffect {
         // The glide draws a ring around the whole target window.
         if let target, Theme.palette.sendEffect == .glide { frame = frame.union(target.insetBy(dx: -12, dy: -12)) }
 
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.ignoresMouseEvents = true
-        window.level = .statusBar
-        window.hasShadow = false
-        window.collectionBehavior = [.canJoinAllSpaces, .transient]
-        window.isReleasedWhenClosed = false
-
+        // With "Displays have separate Spaces" (the macOS default) a window draws on one
+        // display only, so the shot gets one overlay per display it crosses. Each draws its
+        // own copy of the same scene, offset so the slices line up into one straight shot.
         let local: (NSRect) -> CGRect = { $0.offsetBy(dx: -frame.minX, dy: -frame.minY) }
-        let scene = SendScene(theme: Theme.current, size: frame.size, source: local(from),
-                              to: CGPoint(x: end.x - frame.minX, y: end.y - frame.minY), target: target.map(local))
-        let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
-        view.layer = scene.root
-        view.wantsLayer = true
-        scene.root.contentsScale = window.backingScaleFactor
-        window.contentView = view
-        window.orderFrontRegardless()
+        let slices = NSScreen.screens.map { $0.frame.intersection(frame) }.filter { !$0.isEmpty }
+        var windows: [NSWindow] = []
+        for slice in slices.isEmpty ? [frame] : slices {
+            let window = NSWindow(contentRect: slice, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.ignoresMouseEvents = true
+            window.level = .statusBar
+            window.hasShadow = false
+            window.collectionBehavior = [.canJoinAllSpaces, .transient]
+            window.isReleasedWhenClosed = false
+            window.setFrame(slice, display: false)
 
-        let player = SendPlayer(window: window, view: view, scene: scene) { finished in
-            #if DEBUG
-            lastRun = (finished.frames, finished.elapsed)
-            #endif
-            players.removeAll { $0 === finished }
+            let scene = SendScene(theme: Theme.current, size: frame.size, source: local(from),
+                                  to: CGPoint(x: end.x - frame.minX, y: end.y - frame.minY), target: target.map(local))
+            let host = CALayer()
+            host.masksToBounds = true
+            host.addSublayer(scene.root)
+            scene.root.position = CGPoint(x: frame.minX - slice.minX, y: frame.minY - slice.minY)
+            let view = NSView(frame: NSRect(origin: .zero, size: slice.size))
+            view.layer = host
+            view.wantsLayer = true
+            host.contentsScale = window.backingScaleFactor
+            scene.root.contentsScale = window.backingScaleFactor
+            window.contentView = view
+            window.orderFrontRegardless()
+
+            let player = SendPlayer(window: window, view: view, scene: scene) { finished in
+                #if DEBUG
+                lastRun = (finished.frames, finished.elapsed)
+                #endif
+                players.removeAll { $0 === finished }
+            }
+            players.append(player)
+            player.start()
+            windows.append(window)
         }
-        players.append(player)
-        player.start()
-        return window
+        // The window holding the source, which callers and snapshots treat as the shot's own.
+        return windows.first { $0.frame.contains(NSPoint(x: from.midX, y: from.midY)) } ?? windows[0]
     }
 
     /// Frame of the frontmost Herdr window, in Cocoa screen coordinates. Window bounds and
