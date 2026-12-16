@@ -466,7 +466,7 @@ final class MoveGripView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let dark = effectiveAppearance.isDark
         if theme == .system {
             ctx.addPath(ThemeArt.roundedPath(bounds, radius: 9))
             ctx.setFillColor(NSColor.black.withAlphaComponent(0.45).cgColor)

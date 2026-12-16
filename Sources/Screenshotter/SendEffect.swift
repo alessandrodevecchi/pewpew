@@ -98,10 +98,10 @@ final class SendScene {
         return layer
     }
 
-    private func polygon(_ points: [(CGFloat, CGFloat)]) -> CGPath {
+    private func polygon(_ points: [(CGFloat, CGFloat)], closed: Bool = true) -> CGPath {
         let p = CGMutablePath()
         p.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
-        p.closeSubpath()
+        if closed { p.closeSubpath() }
         return p
     }
 
@@ -139,7 +139,7 @@ final class SendScene {
         tail.endPoint = CGPoint(x: 1, y: 0.5)
         tail.colors = [accent.withAlphaComponent(0).cgColor, accent.cgColor]
         tail.cornerRadius = 1.25
-        let head = shape(polygonOpen([(-9, 8), (0, 0), (-9, -8)]), stroke: accent, width: 3)
+        let head = shape(polygon([(-9, 8), (0, 0), (-9, -8)], closed: false), stroke: accent, width: 3)
         arrow.addSublayer(tail)
         arrow.addSublayer(head)
         // A white halo keeps the thin line readable on dark and busy backgrounds.
@@ -165,12 +165,6 @@ final class SendScene {
             ring.opacity = Float(key(r, [(0, 0), (0.22, 1), (0.5, 1), (1, 0)]))
             if target == nil { ring.setAffineTransform(CGAffineTransform(scaleX: 0.7 + 0.5 * easeOut(r), y: 0.7 + 0.5 * easeOut(r))) }
         }
-    }
-
-    private func polygonOpen(_ points: [(CGFloat, CGFloat)]) -> CGPath {
-        let p = CGMutablePath()
-        p.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
-        return p
     }
 
     // MARK: Quiver: a fletched arrow lands with a thud

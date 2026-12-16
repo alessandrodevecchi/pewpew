@@ -56,17 +56,10 @@ final class ToastView: NSView {
     /// Room around the body for the drawn shadow or glow.
     let margin: CGFloat
 
-    var usesWindowShadow: Bool { theme == .system || theme == .nock }
-
     /// Width of the glyph before the text, including its gap.
-    private var lead: CGFloat {
-        switch theme {
-        case .system, .nock: return 0
-        case .quiver: return 40
-        case .tracer: return 0
-        case .pewpew: return 28
-        }
-    }
+    private let lead: CGFloat
+
+    var usesWindowShadow: Bool { theme == .system || theme == .nock }
 
     init(message: String) {
         let theme = Theme.current
@@ -83,14 +76,10 @@ final class ToastView: NSView {
             text = NSAttributedString(string: message, attributes: [.font: Theme.font(size: 14, weight: .heavy), .foregroundColor: Ink.pewInk])
         }
         margin = theme == .system || theme == .nock ? 0 : 24
+        lead = theme == .quiver ? 40 : (theme == .pewpew ? 28 : 0)
         let t = text.size()
-        let extra: CGFloat
-        switch theme {
-        case .system, .nock: extra = 0
-        case .quiver: extra = 40
-        case .tracer: extra = 14 // the cursor
-        case .pewpew: extra = 28
-        }
+        // Room for the glyph before the text, or for Tracer's cursor after it.
+        let extra = lead + (theme == .tracer ? 14 : 0)
         body = NSSize(width: ceil(t.width) + extra + (theme == .pewpew ? 36 : 32), height: ceil(t.height) + (theme == .pewpew ? 22 : 18))
         super.init(frame: NSRect(x: 0, y: 0, width: body.width + margin * 2, height: body.height + margin * 2))
         if usesWindowShadow {
@@ -121,7 +110,7 @@ final class ToastView: NSView {
         case .system, .nock:
             #if DEBUG
             // Seen only where the visual effect view does not render (snapshots).
-            let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let dark = effectiveAppearance.isDark
             ctx.addPath(ThemeArt.roundedPath(rect, radius: rect.height / 2))
             ctx.setFillColor((dark ? NSColor(white: 0.18, alpha: 0.85) : NSColor(white: 0.96, alpha: 0.85)).cgColor)
             ctx.fillPath()

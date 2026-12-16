@@ -96,10 +96,10 @@ extension DebugSnapshot {
         let backdrop: NSColor, card: NSColor, terminal: NSColor
         switch theme {
         case .system: (backdrop, card, terminal) = (NSColor(hex: 0xe6e6eb), .white, NSColor(hex: 0x1c1c1e))
-        case .quiver: (backdrop, card, terminal) = (NSColor(hex: 0xd9bd97), NSColor(hex: 0xfffaf2), NSColor(hex: 0x2a1c12))
+        case .quiver: (backdrop, card, terminal) = (NSColor(hex: 0xd9bd97), Ink.cream, Ink.quiverText)
         case .nock: (backdrop, card, terminal) = (NSColor(hex: 0xa9a2f2), .white, NSColor(hex: 0x1c1c1e))
-        case .tracer: (backdrop, card, terminal) = (NSColor(hex: 0x07110e), NSColor(hex: 0x0d1f19), NSColor(hex: 0x06120e))
-        case .pewpew: (backdrop, card, terminal) = (NSColor(hex: 0x2a0a52), .white, NSColor(hex: 0x12021f))
+        case .tracer: (backdrop, card, terminal) = (NSColor(hex: 0x07110e), NSColor(hex: 0x0d1f19), Ink.tracerKey)
+        case .pewpew: (backdrop, card, terminal) = (Ink.pewPanel, .white, Ink.pewInk)
         }
         ctx.setFillColor(backdrop.cgColor)
         ctx.fill(CGRect(origin: .zero, size: size))

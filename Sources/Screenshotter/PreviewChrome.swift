@@ -62,7 +62,7 @@ final class PreviewBackdropView: NSView {
             break
         case .nock:
             // Two glass cards peeking out above, as in a stack of notifications.
-            let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let dark = effectiveAppearance.isDark
             for (inset, rise, fill, edge) in [(CGFloat(14), CGFloat(11), 0.45, 0.8), (7, 6, 0.65, 0.9)] {
                 let r = NSRect(x: card.minX + inset, y: card.maxY - 40 + rise, width: card.width - inset * 2, height: 40)
                 ctx.addPath(ThemeArt.roundedPath(r, radius: 13))
@@ -87,7 +87,7 @@ final class PreviewBackdropView: NSView {
                 ctx.restoreGState()
             }
         case .tracer:
-            for (offset, fill, edge) in [(CGFloat(14), NSColor(hex: 0x0a1512), Ink.phosphorDim), (7, NSColor(hex: 0x0c1a15), Ink.phosphorMid)] {
+            for (offset, fill, edge) in [(CGFloat(14), Ink.tracerPanel, Ink.phosphorDim), (7, NSColor(hex: 0x0c1a15), Ink.phosphorMid)] {
                 let r = card.offsetBy(dx: offset, dy: offset)
                 ctx.addPath(ThemeArt.roundedPath(r, radius: 8))
                 ctx.setFillColor(fill.cgColor)
@@ -206,9 +206,9 @@ final class PreviewButton: NSButton {
             drawSend(ctx, art: art, down: down)
             return
         }
-        art = Self.drawPlate(ctx, art: art, theme: theme, accent: role == .sendIcon, tinted: role == .pin, down: down,
-                             dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        let color = Self.iconColor(theme: theme, accent: role == .sendIcon, dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        let dark = effectiveAppearance.isDark
+        art = Self.drawPlate(ctx, art: art, theme: theme, accent: role == .sendIcon, tinted: role == .pin, down: down, dark: dark)
+        let color = Self.iconColor(theme: theme, accent: role == .sendIcon, dark: dark)
         drawSymbol(in: art, pointSize: 12, color: color)
     }
 
@@ -300,7 +300,7 @@ final class PreviewButton: NSButton {
             ctx.saveGState()
             ctx.addPath(pill)
             ctx.clip()
-            ThemeArt.linearGradient(ctx, colors: down ? [NSColor(hex: 0x5a3319), NSColor(hex: 0x4a2a14)] : [NSColor(hex: 0x7d4a28), NSColor(hex: 0x5a3319)],
+            ThemeArt.linearGradient(ctx, colors: down ? [NSColor(hex: 0x5a3319), Ink.walnut] : [NSColor(hex: 0x7d4a28), NSColor(hex: 0x5a3319)],
                                     from: CGPoint(x: 0, y: art.maxY), to: CGPoint(x: 0, y: art.minY))
             // Stitched leather: a dashed seam just inside the edge.
             ctx.addPath(ThemeArt.roundedPath(art.insetBy(dx: 3.5, dy: 3.5), radius: art.height / 2 - 3.5))
