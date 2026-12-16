@@ -70,7 +70,8 @@ From the first manual test (2026-12-16):
 - 2026-12-15: v0.1 captures with `screencapture -i` for the native selection UI; ScreenCaptureKit only if it proves too slow.
 - 2026-12-15: AppKit only, no SwiftUI: the Command Line Tools lack the SwiftUI macro plugin.
 - 2026-12-16: `v0.1.0` tagged locally before themes, as a known-good point to return to.
-- 2026-12-16: the four candidate names (Quiver, Nock, Tracer, PewPew) become themes next to System. Themes change previews, pins, toasts, the menu bar icon and the send animation; the editor and settings stay native. Fonts use system designs (serif, monospaced, rounded) so nothing is bundled.
+- 2026-12-16: the four candidate names (Quiver, Nock, Tracer, PewPew) become themes next to System. Themes change previews, pins, toasts, the menu bar icon and the send animation. Fonts use system designs (serif, monospaced, rounded) so nothing is bundled.
+- 2026-12-16: themes also restyle settings, the editor toolbars and the menu bar menu. In themes the menu is a borderless panel built from the same menu items, because custom menu item views cannot color the menu background; System keeps the native menu and controls.
 - 2026-12-16: pixelation samples the background and capture, not other annotations, so the editor can draw objects live without composing the whole image on every mouse move.
 - 2026-12-16: not taken from Shottr's settings for now: filename template, JPEG format, downscaling Retina captures, OCR language choice (Vision detects the language), scrolling capture.
 - 2026-12-15: rea was not used. The code signature already showed why Shottr's files are unreadable, and the drag payload can be inspected without installing anything.

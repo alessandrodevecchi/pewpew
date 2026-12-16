@@ -5,7 +5,7 @@ import ScreenshotterCore
 /// Button that records a shortcut: click it, then press the new combination.
 /// Delete while recording removes the shortcut.
 @MainActor
-final class HotkeyRecorderButton: NSButton {
+final class HotkeyRecorderButton: ChromeButton {
     var hotkey: Hotkey? { didSet { refreshTitle() } }
     var onChange: ((Hotkey?) -> Void)?
     private var monitor: Any?
@@ -16,6 +16,7 @@ final class HotkeyRecorderButton: NSButton {
         bezelStyle = .rounded
         target = self
         action = #selector(startRecording)
+        kind = .keys
         refreshTitle()
     }
 
@@ -24,6 +25,7 @@ final class HotkeyRecorderButton: NSButton {
     private func refreshTitle() {
         title = hotkey?.displayString ?? "None"
         contentTintColor = nil
+        isRecording = false
     }
 
     @objc func clearTapped() { clear() }
@@ -38,6 +40,7 @@ final class HotkeyRecorderButton: NSButton {
         guard monitor == nil else { return }
         title = "Press keys… (Esc cancels, ⌫ removes)"
         contentTintColor = .controlAccentColor
+        isRecording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Copy the plain values out: NSEvent is not Sendable.
             let keyCode = event.keyCode
@@ -83,8 +86,8 @@ final class HotkeyRecorderButton: NSButton {
 final class SettingsWindowController: NSWindowController {
     private var settings: Settings
     private let onChange: (Settings) -> Void
-    private let folderLabel = NSTextField(labelWithString: "")
-    private let statusLabel = NSTextField(labelWithString: "")
+    private let folderLabel = ChromeLabel(labelWithString: "")
+    private let statusLabel = ChromeLabel(labelWithString: "")
 
     init(settings: Settings, onChange: @escaping (Settings) -> Void) {
         self.settings = settings
@@ -95,8 +98,16 @@ final class SettingsWindowController: NSWindowController {
         window.title = "Screenshotter Settings"
         window.isReleasedWhenClosed = false
         super.init(window: window)
+        folderLabel.role = .secondary
+        folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
+        statusLabel.role = .secondary
+        statusLabel.lineBreakMode = .byWordWrapping
+        statusLabel.maximumNumberOfLines = 3
+        statusLabel.preferredMaxLayoutWidth = 520
         buildUI()
         window.center()
+        NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: .themeChanged, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -105,47 +116,80 @@ final class SettingsWindowController: NSWindowController {
 
     private func commit() { onChange(settings) }
 
+    /// The layout differs between System and the themes, so a theme change rebuilds the
+    /// window. Deferred: the change comes from a control this window is about to replace.
+    @objc private func themeDidChange() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            let topLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
+            self.buildUI()
+            window.setFrameTopLeftPoint(topLeft)
+        }
+    }
+
+    private func push(_ title: String, _ action: Selector) -> ChromeButton {
+        let button = ChromeButton(title: title, target: self, action: action)
+        button.kind = .push
+        return button
+    }
+
+    private func check(_ title: String, _ action: Selector) -> ChromeButton {
+        let button = ChromeButton(checkboxWithTitle: title, target: self, action: action)
+        button.kind = .checkbox
+        return button
+    }
+
+    private func popup(_ titles: [String], selected: Int, _ action: Selector) -> ChromePopUpButton {
+        let popup = ChromePopUpButton()
+        popup.addItems(withTitles: titles)
+        popup.selectItem(at: selected)
+        popup.target = self
+        popup.action = action
+        popup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        popup.refreshChrome()
+        return popup
+    }
+
+    /// Row label: "Theme:" for System, "Theme" in the themed cards.
+    private func label(_ text: String) -> ChromeLabel {
+        let label = ChromeLabel(labelWithString: ChromeStyle.current == nil ? "\(text):" : text)
+        label.role = .body
+        return label
+    }
+
     private func buildUI() {
+        checkboxActions.removeAll()
+        let style = ChromeStyle.current
+        ChromeStyle.applyWindowChrome(window)
+
         let area = hotkeyRow(settings.areaHotkey) { $0.areaHotkey = $1 }
         let window = hotkeyRow(settings.windowHotkey) { $0.windowHotkey = $1 }
         let text = hotkeyRow(settings.textHotkey) { $0.textHotkey = $1 }
         let send = hotkeyRow(settings.sendLatestHotkey) { $0.sendLatestHotkey = $1 }
 
         folderLabel.stringValue = settings.saveFolder
-        folderLabel.lineBreakMode = .byTruncatingMiddle
-        folderLabel.textColor = .secondaryLabelColor
-        folderLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
-        let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseFolder))
-        let folderRow = NSStackView(views: [folderLabel, choose])
+        let folderRow = NSStackView(views: [folderLabel, push("Choose…", #selector(chooseFolder))])
 
-        let retention = NSPopUpButton()
         let retentionOptions = [(1, "1 day"), (3, "3 days"), (7, "7 days"), (30, "30 days"), (0, "Forever")]
-        retention.addItems(withTitles: retentionOptions.map(\.1))
-        retention.selectItem(at: retentionOptions.firstIndex { $0.0 == settings.retentionDays } ?? 2)
-        retention.target = self
-        retention.action = #selector(retentionChanged(_:))
-        retention.tag = 0
+        let retention = popup(retentionOptions.map(\.1), selected: retentionOptions.firstIndex { $0.0 == settings.retentionDays } ?? 2,
+                              #selector(retentionChanged(_:)))
 
-        let corner = NSPopUpButton()
-        corner.addItems(withTitles: PreviewCorner.allCases.map { "Stacked, \($0.title.lowercased())" } + ["Free, next to the capture"])
-        corner.selectItem(at: settings.previewPlacement == .nearCapture
-            ? PreviewCorner.allCases.count
-            : PreviewCorner.allCases.firstIndex(of: settings.previewCorner) ?? 0)
-        corner.target = self
-        corner.action = #selector(cornerChanged(_:))
+        let corner = popup(
+            PreviewCorner.allCases.map { "Stacked, \($0.title.lowercased())" } + ["Free, next to the capture"],
+            selected: settings.previewPlacement == .nearCapture
+                ? PreviewCorner.allCases.count
+                : PreviewCorner.allCases.firstIndex(of: settings.previewCorner) ?? 0,
+            #selector(cornerChanged(_:)))
 
-        let autoClose = NSPopUpButton()
         let autoCloseOptions = [(0, "Never"), (5, "After 5 seconds"), (10, "After 10 seconds"), (30, "After 30 seconds")]
-        autoClose.addItems(withTitles: autoCloseOptions.map(\.1))
-        autoClose.selectItem(at: autoCloseOptions.firstIndex { $0.0 == settings.autoCloseSeconds } ?? 0)
-        autoClose.target = self
-        autoClose.action = #selector(autoCloseChanged(_:))
+        let autoClose = popup(autoCloseOptions.map(\.1), selected: autoCloseOptions.firstIndex { $0.0 == settings.autoCloseSeconds } ?? 0,
+                              #selector(autoCloseChanged(_:)))
 
-        let closeAfterDrag = NSButton(checkboxWithTitle: "Close the preview after dragging it", target: self, action: #selector(closeAfterDragChanged(_:)))
+        let closeAfterDrag = check("Close the preview after dragging it", #selector(closeAfterDragChanged(_:)))
         closeAfterDrag.state = settings.closeAfterDrag ? .on : .off
-        let sound = NSButton(checkboxWithTitle: "Play the capture sound", target: self, action: #selector(soundChanged(_:)))
+        let sound = check("Play the capture sound", #selector(soundChanged(_:)))
         sound.state = settings.playSound ? .on : .off
-        let login = NSButton(checkboxWithTitle: "Open at login", target: self, action: #selector(loginChanged(_:)))
+        let login = check("Open at login", #selector(loginChanged(_:)))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
 
         let showPreview = checkbox("Show preview", settings.showPreview) { $0.showPreview = $1 }
@@ -155,56 +199,107 @@ final class SettingsWindowController: NSWindowController {
         let afterRow = NSStackView(views: [showPreview, copyAfter, saveAfter, editorAfter])
         afterRow.spacing = 12
         let shadow = checkbox("Keep the window shadow in window captures", settings.windowShadow) { $0.windowShadow = $1 }
-        let themePopup = NSPopUpButton()
-        themePopup.addItems(withTitles: AppTheme.allCases.map { "\($0.title): \($0.tagline)" })
-        themePopup.selectItem(at: AppTheme.allCases.firstIndex(of: settings.theme) ?? 0)
-        themePopup.target = self
-        themePopup.action = #selector(themeChanged(_:))
-        let tryEffect = NSButton(title: "Try It", target: self, action: #selector(tryEffect(_:)))
+        let themePopup = popup(AppTheme.allCases.map { "\($0.title): \($0.tagline)" },
+                               selected: AppTheme.allCases.firstIndex(of: settings.theme) ?? 0, #selector(themeChanged(_:)))
+        let tryEffect = push("Try It", #selector(tryEffect(_:)))
         tryEffect.toolTip = "Play the send animation"
         let themeRow = NSStackView(views: [themePopup, tryEffect])
         themeRow.spacing = 8
         let sendAnimation = checkbox("Animate sending to Herdr", settings.sendAnimation) { $0.sendAnimation = $1 }
         let joinLines = checkbox("Join recognized lines (OCR) into one paragraph", settings.ocrJoinLines) { $0.ocrJoinLines = $1 }
 
-        let grid = NSGridView(views: [
-            [NSTextField(labelWithString: "Theme:"), themeRow],
-            [NSGridCell.emptyContentView, sendAnimation],
-            [NSTextField(labelWithString: "Capture area:"), area],
-            [NSTextField(labelWithString: "Capture window:"), window],
-            [NSTextField(labelWithString: "Capture text (OCR):"), text],
-            [NSTextField(labelWithString: "Send latest to Herdr:"), send],
-            [NSTextField(labelWithString: "After capture:"), afterRow],
-            [NSTextField(labelWithString: "Save to:"), folderRow],
-            [NSTextField(labelWithString: "Keep unsaved captures:"), retention],
-            [NSTextField(labelWithString: "Previews:"), corner],
-            [NSTextField(labelWithString: "Close previews:"), autoClose],
-            [NSGridCell.emptyContentView, closeAfterDrag],
-            [NSGridCell.emptyContentView, sound],
-            [NSGridCell.emptyContentView, shadow],
-            [NSGridCell.emptyContentView, joinLines],
-            [NSGridCell.emptyContentView, login],
-        ])
-        grid.column(at: 0).xPlacement = .trailing
-        grid.rowAlignment = .firstBaseline
-        // Groups: shortcuts, after capture, storage, previews, other options.
-        for row in [2, 6, 7, 9, 12] { grid.row(at: row).topPadding = 10 }
-        grid.rowSpacing = 12
-        grid.columnSpacing = 10
-
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.lineBreakMode = .byWordWrapping
-        statusLabel.maximumNumberOfLines = 3
-        statusLabel.preferredMaxLayoutWidth = 520
-
-        let stack = NSStackView(views: [grid, statusLabel])
+        let stack: NSStackView
+        if let style {
+            /// Labeled rows with the labels in one column. The rows share any extra height.
+            func rows(_ pairs: [(String, NSView)]) -> NSStackView {
+                let labels = pairs.map { label($0.0) }
+                let width = (labels.map(\.intrinsicContentSize.width).max() ?? 0).rounded(.up)
+                let rows = zip(labels, pairs).map { label, pair -> NSView in
+                    label.widthAnchor.constraint(equalToConstant: width).isActive = true
+                    let row = NSStackView(views: [label, pair.1])
+                    row.spacing = 14
+                    return row
+                }
+                return spread(rows)
+            }
+            func spread(_ rows: [NSView]) -> NSStackView {
+                let stack = NSStackView(views: rows)
+                stack.orientation = .vertical
+                stack.alignment = .leading
+                stack.distribution = .equalSpacing
+                stack.spacing = 9
+                return stack
+            }
+            func column(_ cards: [ChromeCardView]) -> NSStackView {
+                let column = NSStackView(views: cards)
+                column.orientation = .vertical
+                column.alignment = .leading
+                column.spacing = 14
+                for card in cards { card.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true }
+                return column
+            }
+            let shortcutsCard = ChromeCardView(heading: "Shortcuts", views: [rows([
+                ("Capture area", area), ("Capture window", window), ("Capture text (OCR)", text), ("Send latest to Herdr", send),
+            ])])
+            shortcutsCard.stretchLast()
+            let optionsCard = ChromeCardView(heading: "Options", views: [spread([sound, shadow, joinLines, login])])
+            optionsCard.stretchLast()
+            let left = column([
+                ChromeCardView(heading: "Theme", views: [themeRow, sendAnimation]),
+                shortcutsCard,
+                ChromeCardView(heading: "After capture", views: [afterRow]),
+            ])
+            let right = column([
+                ChromeCardView(heading: "Storage", views: [rows([("Save to", folderRow), ("Keep unsaved captures", retention)])]),
+                ChromeCardView(heading: "Previews", views: [rows([("Position", corner), ("Close", autoClose)]), closeAfterDrag]),
+                optionsCard,
+            ])
+            let columns = NSStackView(views: [left, right])
+            columns.alignment = .top
+            columns.spacing = 14
+            // Both columns end on the same line.
+            if let a = left.arrangedSubviews.last, let b = right.arrangedSubviews.last {
+                a.bottomAnchor.constraint(equalTo: b.bottomAnchor).isActive = true
+            }
+            let rule = ChromeRuleView()
+            stack = NSStackView(views: [ChromeHeaderView(style: style, kicker: "Screenshotter · Settings"), rule, columns, statusLabel])
+            stack.spacing = 14
+            stack.edgeInsets = NSEdgeInsets(top: 14, left: 22, bottom: 20, right: 22)
+            rule.widthAnchor.constraint(equalTo: columns.widthAnchor).isActive = true
+        } else {
+            let grid = NSGridView(views: [
+                [label("Theme"), themeRow],
+                [NSGridCell.emptyContentView, sendAnimation],
+                [label("Capture area"), area],
+                [label("Capture window"), window],
+                [label("Capture text (OCR)"), text],
+                [label("Send latest to Herdr"), send],
+                [label("After capture"), afterRow],
+                [label("Save to"), folderRow],
+                [label("Keep unsaved captures"), retention],
+                [label("Previews"), corner],
+                [label("Close previews"), autoClose],
+                [NSGridCell.emptyContentView, closeAfterDrag],
+                [NSGridCell.emptyContentView, sound],
+                [NSGridCell.emptyContentView, shadow],
+                [NSGridCell.emptyContentView, joinLines],
+                [NSGridCell.emptyContentView, login],
+            ])
+            grid.column(at: 0).xPlacement = .trailing
+            grid.rowAlignment = .firstBaseline
+            // Groups: shortcuts, after capture, storage, previews, other options.
+            for row in [2, 6, 7, 9, 12] { grid.row(at: row).topPadding = 10 }
+            grid.rowSpacing = 12
+            grid.columnSpacing = 10
+            stack = NSStackView(views: [grid, statusLabel])
+            stack.spacing = 16
+            stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
+        }
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 16
-        stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let content = NSView()
+        let content = ChromeBackgroundView()
         content.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -216,7 +311,7 @@ final class SettingsWindowController: NSWindowController {
         content.layoutSubtreeIfNeeded()
         // The fitting size can leave the widest row (after-capture checkboxes) clipped.
         let fit = stack.fittingSize
-        self.window?.setContentSize(NSSize(width: max(fit.width, 640), height: fit.height))
+        self.window?.setContentSize(NSSize(width: style == nil ? max(fit.width, 640) : fit.width, height: fit.height))
     }
 
     @objc private func chooseFolder() {
@@ -251,7 +346,7 @@ final class SettingsWindowController: NSWindowController {
     /// Recorder plus a button that removes the shortcut.
     private func hotkeyRow(_ key: Hotkey?, _ apply: @escaping (inout Settings, Hotkey?) -> Void) -> NSView {
         let recorder = HotkeyRecorderButton(hotkey: key)
-        recorder.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        if ChromeStyle.current == nil { recorder.widthAnchor.constraint(equalToConstant: 250).isActive = true }
         recorder.onChange = { [weak self] key in
             guard let self else { return }
             apply(&self.settings, key)
@@ -260,7 +355,7 @@ final class SettingsWindowController: NSWindowController {
         let clear = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Remove shortcut")!,
                              target: recorder, action: #selector(HotkeyRecorderButton.clearTapped))
         clear.isBordered = false
-        clear.contentTintColor = .tertiaryLabelColor
+        clear.contentTintColor = ChromeStyle.current?.secondary.withAlphaComponent(0.7) ?? .tertiaryLabelColor
         clear.toolTip = "Remove the shortcut"
         let row = NSStackView(views: [recorder, clear])
         row.spacing = 4
@@ -279,8 +374,8 @@ final class SettingsWindowController: NSWindowController {
 
     private var checkboxActions: [ObjectIdentifier: (inout Settings, Bool) -> Void] = [:]
 
-    private func checkbox(_ title: String, _ value: Bool, _ apply: @escaping (inout Settings, Bool) -> Void) -> NSButton {
-        let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(checkboxChanged(_:)))
+    private func checkbox(_ title: String, _ value: Bool, _ apply: @escaping (inout Settings, Bool) -> Void) -> ChromeButton {
+        let button = check(title, #selector(checkboxChanged(_:)))
         button.state = value ? .on : .off
         checkboxActions[ObjectIdentifier(button)] = apply
         return button

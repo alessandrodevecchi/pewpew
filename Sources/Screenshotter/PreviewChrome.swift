@@ -122,7 +122,7 @@ final class PreviewBackdropView: NSView {
 /// A hover control drawn in the theme's style: round and cream for Quiver, a squared key
 /// for Tracer, a chunky outlined key with a hard shadow for PewPew, frosted for Nock.
 @MainActor
-final class ChromeButton: NSButton {
+final class PreviewButton: NSButton {
     enum Role {
         case plain
         /// The pin button, which PewPew colors cyan.

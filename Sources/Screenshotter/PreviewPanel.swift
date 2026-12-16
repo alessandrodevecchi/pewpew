@@ -187,7 +187,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
         scrim.layer?.backgroundColor = style.scrim.cgColor
     }
 
-    private func makeButton(_ symbol: String, systemSymbol: String? = nil, role: ChromeButton.Role = .plain, tip: String, action: Selector) -> NSButton {
+    private func makeButton(_ symbol: String, systemSymbol: String? = nil, role: PreviewButton.Role = .plain, tip: String, action: Selector) -> NSButton {
         if Theme.current == .system, role == .plain || role == .pin {
             let image = NSImage(systemSymbolName: systemSymbol ?? symbol, accessibilityDescription: tip) ?? NSImage()
             let button = NSButton(image: image, target: self, action: action)
@@ -196,7 +196,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
             button.translatesAutoresizingMaskIntoConstraints = false
             return button
         }
-        return ChromeButton(symbol: symbol, role: role, tip: tip, target: self, action: action)
+        return PreviewButton(symbol: symbol, role: role, tip: tip, target: self, action: action)
     }
 
     private func buildControls() {
@@ -427,9 +427,9 @@ final class MoveGripView: NSView {
             return
         }
         let i = alignmentRectInsets
-        let art = ChromeButton.drawPlate(ctx, art: NSRect(x: i.left, y: i.bottom, width: bounds.width - i.left - i.right, height: bounds.height - i.top - i.bottom),
+        let art = PreviewButton.drawPlate(ctx, art: NSRect(x: i.left, y: i.bottom, width: bounds.width - i.left - i.right, height: bounds.height - i.top - i.bottom),
                                          theme: theme, accent: false, tinted: false, down: isDragging, dark: dark)
-        ctx.setFillColor(ChromeButton.iconColor(theme: theme, accent: false, dark: dark).cgColor)
+        ctx.setFillColor(PreviewButton.iconColor(theme: theme, accent: false, dark: dark).cgColor)
         for dx in [CGFloat(-1), 1] {
             for dy in [CGFloat(-1), 1] {
                 if theme == .pewpew {

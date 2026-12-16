@@ -35,6 +35,7 @@ enum DebugSnapshot {
             }
         }
         snapshotObjects(dir: dir, sample: sample)
+        DebugSnapshotChrome.run(dir: dir, sample: sample, scratch: scratch)
         return true
     }
 
