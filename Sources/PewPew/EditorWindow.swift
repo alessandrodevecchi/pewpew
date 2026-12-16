@@ -18,7 +18,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private let canvas: CanvasView
     private let toolControl = ChromeToolPicker(items: EditorTool.allCases.map { .init(symbol: $0.symbol, title: $0.title) })
     private var swatches: [NSButton] = []
-    private let colorWell = NSColorWell()
+    private let colorWell = ColorSwatchButton()
     private let fillPopup = ChromePopUpButton()
     private let widthPopup = ChromePopUpButton()
     private let backgroundPopup = ChromePopUpButton()
@@ -84,11 +84,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             swatches.append(b)
             palette.addArrangedSubview(b)
         }
-        colorWell.target = self
-        colorWell.action = #selector(colorWellChanged)
+        colorWell.onPick = { [weak self] _ in self?.colorWellChanged() }
         colorWell.toolTip = "Custom color"
-        colorWell.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        colorWell.setAccessibilityLabel("Custom color")
         palette.addArrangedSubview(colorWell)
 
         fillPopup.toolTip = "Fill: shape inside, text background, counter number"
@@ -174,6 +172,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         var actionViews: [NSView] = [beautify, spacer, drag]
         if HerdrSender.isAvailable {
             let send = iconButton("paperplane", tip: "Send to the focused Herdr agent", action: #selector(sendTapped))
+            send.isSystemTile = true
             sendButton = send
             actionViews.append(send)
         }
@@ -238,7 +237,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     private weak var sendButton: NSButton?
 
-    private func iconButton(_ symbol: String, tip: String, action: Selector) -> NSButton {
+    private func iconButton(_ symbol: String, tip: String, action: Selector) -> ChromeButton {
         let b = ChromeButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
         b.toolTip = tip
         b.bezelStyle = .toolbar
@@ -270,7 +269,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
                 slash.lineWidth = 1.5
                 slash.stroke()
             }
-            (style?.controlBorder ?? .separatorColor).setStroke()
+            // The outline keeps black (and the empty "None") visible on a dark toolbar. Large
+            // swatches sit on the toolbar card, small ones on a control face or in a menu.
+            let outline: NSColor
+            if let style {
+                if size > 16 {
+                    outline = style.isDark ? NSColor(white: 1, alpha: 0.5) : style.controlBorder
+                } else {
+                    outline = style.controlText.withAlphaComponent(0.5)
+                }
+            } else {
+                outline = size > 16 ? .separatorColor : .tertiaryLabelColor
+            }
+            outline.setStroke()
             circle.lineWidth = 1
             circle.stroke()
             if selected {
@@ -349,7 +360,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func swatchTapped(_ sender: NSButton) { setColor(RGBA.presets[sender.tag]) }
 
-    @objc private func colorWellChanged() {
+    private func colorWellChanged() {
         let c = colorWell.color.usingColorSpace(.sRGB) ?? .red
         setColor(RGBA(c.redComponent, c.greenComponent, c.blueComponent, 1))
     }
@@ -360,7 +371,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             canvas.style.fill = nil
         } else if index == fillPopup.numberOfItems - 1 {
             // Custom…: the shared color panel reports to this controller until the next pick.
-            colorWell.deactivate()
             let panel = NSColorPanel.shared
             panel.setTarget(self)
             panel.setAction(#selector(fillPanelChanged(_:)))
@@ -450,6 +460,66 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     @objc private func cancelTapped() { close() }
 }
 
+/// Swatch of the custom color; a click opens the color panel. It stands in for `NSColorWell`,
+/// whose native bezel does not take the themes.
+@MainActor
+final class ColorSwatchButton: NSButton {
+    var color: NSColor = .red { didSet { needsDisplay = true } }
+    /// The user picked a color in the panel.
+    var onPick: ((NSColor) -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryChange)
+        target = self
+        action = #selector(openPanel)
+        NotificationCenter.default.addObserver(self, selector: #selector(themeChanged), name: .themeChanged, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func themeChanged() {
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    /// As tall as the pop-ups beside it in the themes, the size of a color well for System.
+    override var intrinsicContentSize: NSSize {
+        guard let style = ChromeStyle.current else { return NSSize(width: 34, height: 22) }
+        return NSSize(width: 34, height: 26 + style.controlDrop)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let chip: NSRect
+        if let style = ChromeStyle.current {
+            chip = style.drawControl(in: bounds, pressed: isHighlighted).insetBy(dx: 5, dy: 5)
+        } else {
+            chip = bounds.insetBy(dx: 1, dy: 1)
+        }
+        let path = NSBezierPath(roundedRect: chip.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
+        color.setFill()
+        path.fill()
+        (ChromeStyle.current == nil ? NSColor.separatorColor : NSColor(white: 0, alpha: 0.18)).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+
+    @objc private func openPanel() {
+        let panel = NSColorPanel.shared
+        panel.setTarget(self)
+        panel.setAction(#selector(panelChanged(_:)))
+        panel.color = color
+        panel.orderFront(nil)
+    }
+
+    @objc private func panelChanged(_ sender: NSColorPanel) {
+        color = sender.color
+        onPick?(sender.color)
+    }
+}
+
 /// Grip the user drags straight into another app; it exports the edited image on the fly.
 @MainActor
 final class DragOutView: NSView, NSDraggingSource {
@@ -499,10 +569,10 @@ final class DragOutView: NSView, NSDraggingSource {
         } else {
             icon.isHidden = false
             invalidateIntrinsicContentSize()
-            layer?.backgroundColor = (hovering ? NSColor.tertiaryLabelColor : NSColor.quaternaryLabelColor).cgColor
+            layer?.backgroundColor = SystemTile.fill(for: self, hovering: hovering)
             layer?.borderWidth = 0
-            layer?.cornerRadius = 8
-            icon.contentTintColor = nil
+            layer?.cornerRadius = SystemTile.radius
+            icon.contentTintColor = SystemTile.ink
         }
     }
 

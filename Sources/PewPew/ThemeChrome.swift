@@ -277,7 +277,7 @@ struct ChromeStyle {
         let r = (radius ?? controlRadius) - inset
         let path = NSBezierPath(roundedRect: face.insetBy(dx: inset, dy: inset), xRadius: r, yRadius: r)
         var color = fill ?? control
-        if pressed { color = color.blended(withFraction: 0.14, of: isDark && color.alphaComponent < 1 ? .white : .black) ?? color }
+        if pressed { color = pressedColor(color) }
         color.setFill()
         path.fill()
         (border ?? controlBorder).setStroke()
@@ -285,6 +285,20 @@ struct ChromeStyle {
         if dashed { path.setLineDash([3, 3], count: 2, phase: 0) }
         path.stroke()
         return face
+    }
+}
+
+extension ChromeStyle {
+    /// A held control: dark faces light up, light faces darken. Tracer lights toward its
+    /// phosphor and Quiver darkens toward its tan, so the press keeps the theme's tone.
+    func pressedColor(_ color: NSColor) -> NSColor {
+        let rgb = color.usingColorSpace(.sRGB)
+        let luminance = rgb.map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent } ?? 1
+        if isDark, color.alphaComponent < 1 || luminance < 0.35 {
+            return color.blended(withFraction: theme == .tracer ? 0.3 : 0.14, of: theme == .tracer ? accent : .white) ?? color
+        }
+        if theme == .quiver, luminance > 0.6 { return color.blended(withFraction: 0.5, of: Ink.tan) ?? color }
+        return color.blended(withFraction: 0.14, of: .black) ?? color
     }
 }
 
@@ -698,6 +712,22 @@ final class ChromeHeaderView: NSStackView {
 
 // MARK: - Buttons
 
+/// The System look of the editor's icon tiles (drag out, send): one size, fill and radius.
+@MainActor
+enum SystemTile {
+    static let radius: CGFloat = 8
+    static var ink: NSColor { .secondaryLabelColor }
+
+    /// The fill resolved for the view's own appearance; a layer color does not follow it.
+    static func fill(for view: NSView, hovering: Bool) -> CGColor {
+        var color = NSColor.quaternaryLabelColor.cgColor
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            color = (hovering ? NSColor.tertiaryLabelColor : NSColor.quaternaryLabelColor).cgColor
+        }
+        return color
+    }
+}
+
 /// Button that draws itself in the theme's style and natively for System.
 @MainActor
 class ChromeButton: NSButton {
@@ -722,13 +752,26 @@ class ChromeButton: NSButton {
             observing = true
             NotificationCenter.default.addObserver(self, selector: #selector(refreshChrome), name: .themeChanged, object: nil)
         }
-        if kind != .checkbox { isBordered = ChromeStyle.current == nil }
+        if kind != .checkbox { isBordered = ChromeStyle.current == nil && !isSystemTile }
+        if isSystemTile {
+            let tile = ChromeStyle.current == nil
+            wantsLayer = true
+            layer?.cornerRadius = tile ? SystemTile.radius : 0
+            layer?.cornerCurve = .continuous
+            layer?.backgroundColor = tile ? SystemTile.fill(for: self, hovering: false) : nil
+            contentTintColor = tile ? SystemTile.ink : nil
+        }
         invalidateIntrinsicContentSize()
         needsDisplay = true
     }
 
+    /// For System: a borderless tile on a quiet fill instead of the native bezel, the same
+    /// control as the editor's drag-out grip next to it.
+    var isSystemTile = false { didSet { refreshChrome() } }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        if isSystemTile { refreshChrome() }
         needsDisplay = true
     }
 
@@ -753,7 +796,7 @@ class ChromeButton: NSButton {
     /// Themed buttons draw over their whole frame, so the bezel's alignment insets
     /// (a toolbar bezel has some) would only make them taller than their neighbours.
     override var alignmentRectInsets: NSEdgeInsets {
-        ChromeStyle.current == nil ? super.alignmentRectInsets : NSEdgeInsetsZero
+        ChromeStyle.current == nil && !isSystemTile ? super.alignmentRectInsets : NSEdgeInsetsZero
     }
 
     override var intrinsicContentSize: NSSize {
@@ -784,8 +827,16 @@ class ChromeButton: NSButton {
             return
         }
         ctx.saveGState()
-        defer { ctx.restoreGState() }
-        if !isEnabled { ctx.setAlpha(0.4) }
+        // A disabled control fades as one piece: without the layer its drop shows through the face.
+        let faded = !isEnabled
+        if faded {
+            ctx.setAlpha(0.4)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
+        defer {
+            if faded { ctx.endTransparencyLayer() }
+            ctx.restoreGState()
+        }
         switch kind {
         case .push, .primary:
             let primary = kind == .primary
@@ -808,7 +859,8 @@ class ChromeButton: NSButton {
             let side: CGFloat = isSmall ? 14 : 16
             let box = NSRect(x: 1, y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
             let on = state == .on
-            let radius: CGFloat = style.theme == .tracer ? 3 : (style.theme == .pewpew ? 5 : 4.5)
+            // PewPew's thick ink border needs a tight corner, or the box reads as a radio button.
+            let radius: CGFloat = style.theme == .tracer ? 3 : (style.theme == .pewpew ? 2.5 : 4.5)
             let border = max(style.controlBorderWidth, 1)
             let path = NSBezierPath(roundedRect: box.insetBy(dx: border / 2, dy: border / 2), xRadius: radius, yRadius: radius)
             var fill = on ? style.accent : style.control
@@ -911,6 +963,12 @@ final class ChromePopUpButton: NSPopUpButton {
     }
 
     private var isSmall: Bool { controlSize == .small || controlSize == .mini }
+
+    /// As for `ChromeButton`: the themed face covers the whole frame, so the native bezel's
+    /// alignment insets would pull the neighbours closer than the stack's spacing.
+    override var alignmentRectInsets: NSEdgeInsets {
+        ChromeStyle.current == nil ? super.alignmentRectInsets : NSEdgeInsetsZero
+    }
 
     private func label(_ style: ChromeStyle, _ text: String) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.font: style.font(isSmall ? 11 : 13, .medium), .foregroundColor: style.controlText])

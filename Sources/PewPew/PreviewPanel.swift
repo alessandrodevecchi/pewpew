@@ -227,6 +227,8 @@ final class PreviewContentView: NSView, NSDraggingSource {
             let image = NSImage(systemSymbolName: systemSymbol ?? symbol, accessibilityDescription: tip) ?? NSImage()
             let button = NSButton(image: image, target: self, action: action)
             button.styleAsHoverControl()
+            // The two sheets are drawn larger than the other symbols at the same point size.
+            if (systemSymbol ?? symbol) == "doc.on.doc" { button.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold) }
             button.toolTip = tip
             button.translatesAutoresizingMaskIntoConstraints = false
             return button
