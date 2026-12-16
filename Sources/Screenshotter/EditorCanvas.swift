@@ -1,0 +1,629 @@
+import AppKit
+import ScreenshotterCore
+
+enum EditorTool: Int, CaseIterable {
+    case select, crop, arrow, line, rectangle, ellipse, text, highlight, pixelate, counter
+
+    var symbol: String {
+        switch self {
+        case .select: return "cursorarrow"
+        case .crop: return "crop"
+        case .arrow: return "arrow.up.right"
+        case .line: return "line.diagonal"
+        case .rectangle: return "rectangle"
+        case .ellipse: return "circle"
+        case .text: return "textformat"
+        case .highlight: return "highlighter"
+        case .pixelate: return "mosaic"
+        case .counter: return "1.circle"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .select: return "Select and move (V)"
+        case .crop: return "Crop (C)"
+        case .arrow: return "Arrow (A)"
+        case .line: return "Line (L)"
+        case .rectangle: return "Rectangle (R)"
+        case .ellipse: return "Ellipse (O)"
+        case .text: return "Text (T)"
+        case .highlight: return "Highlight (H)"
+        case .pixelate: return "Pixelate (B)"
+        case .counter: return "Counter (N)"
+        }
+    }
+
+    var key: String {
+        switch self {
+        case .select: return "v"
+        case .crop: return "c"
+        case .arrow: return "a"
+        case .line: return "l"
+        case .rectangle: return "r"
+        case .ellipse: return "o"
+        case .text: return "t"
+        case .highlight: return "h"
+        case .pixelate: return "b"
+        case .counter: return "n"
+        }
+    }
+}
+
+/// Everything undo restores.
+struct EditorState: Equatable {
+    var crop: CGRect
+    var annotations: [Annotation]
+}
+
+/// Style for new annotations, and for the selected one when it changes.
+struct EditorStyle {
+    var color: RGBA = .red
+    var fill: RGBA? = nil
+    var level = 1
+}
+
+/// Shows the capture and keeps annotations as objects: draw, select, move, reshape,
+/// recolor and delete them until export.
+@MainActor
+final class CanvasView: NSView, NSTextFieldDelegate {
+    // MARK: Inputs
+
+    var tool: EditorTool = .arrow {
+        didSet {
+            commitText()
+            if tool == .crop { selection = nil }
+            invalidateLayer()
+        }
+    }
+    var style = EditorStyle()
+    var beautify = BeautifyOptions.plain { didSet { invalidateLayer() } }
+    var backgroundImage: CGImage? { didSet { invalidateLayer() } }
+
+    var onToolKey: ((EditorTool) -> Void)?
+    var onSelectionChanged: ((Annotation?) -> Void)?
+    var onCancel: (() -> Void)?
+    var onDone: (() -> Void)?
+
+    // MARK: State
+
+    let base: CGImage
+    private let pixelScale: CGFloat
+    private(set) var state: EditorState
+    private var undoStack: [EditorState] = []
+    private var redoStack: [EditorState] = []
+    private(set) var selection: UUID? {
+        didSet { if oldValue != selection { onSelectionChanged?(selected) } }
+    }
+
+    private enum Drag {
+        case draw(start: CGPoint, current: CGPoint)
+        case move(id: UUID, last: CGPoint)
+        case handle(id: UUID, index: Int)
+        case crop(handle: Int, start: CGPoint, original: CGRect)
+    }
+    private var drag: Drag?
+    private var dragSnapshot: EditorState?
+    /// Layout kept still while dragging, so a growing canvas does not move under the pointer.
+    private var frozenLayout: Layout?
+
+    private var textField: NSTextField?
+    private var textOrigin: CGPoint = .zero
+    private var editingID: UUID?
+
+    private struct LayerKey: Equatable {
+        var crop: CGRect
+        var insets: EdgeInsets
+        var beautify: BeautifyOptions
+        var cropMode: Bool
+        var backgroundID: ObjectIdentifier?
+    }
+    private var layerCache: (key: LayerKey, layer: Composition)?
+
+    private struct Layout {
+        var layer: Composition
+        var rect: CGRect   // where the layer is drawn, in view points
+        var scale: CGFloat // view points per image pixel
+    }
+
+    init(base: CGImage, pixelScale: CGFloat) {
+        self.base = base
+        self.pixelScale = pixelScale
+        self.state = EditorState(crop: ImageComposer.fullRect(base), annotations: [])
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
+        layer?.cornerRadius = 6
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var acceptsFirstResponder: Bool { true }
+    override var isFlipped: Bool { false }
+
+    var strokeWidth: CGFloat { [3, 6, 10][style.level] * pixelScale }
+    var textSize: CGFloat { [18, 26, 38][style.level] * pixelScale }
+
+    var selected: Annotation? { state.annotations.first { $0.id == selection } }
+
+    // MARK: Layout
+
+    private func invalidateLayer() { needsDisplay = true }
+
+    /// Annotations including the shape being drawn, used for canvas growth.
+    private var liveAnnotations: [Annotation] {
+        var list = state.annotations
+        if let p = pendingAnnotation() { list.append(p) }
+        return list
+    }
+
+    private func currentLayout() -> Layout? {
+        if let frozenLayout { return frozenLayout }
+        let cropMode = tool == .crop
+        let crop = cropMode ? ImageComposer.fullRect(base) : state.crop
+        let options = cropMode ? BeautifyOptions.plain : beautify
+        let insets = cropMode ? EdgeInsets.zero
+            : ImageComposer.insets(base: base, crop: crop, annotations: liveAnnotations, beautify: options)
+        let key = LayerKey(crop: crop, insets: insets, beautify: options, cropMode: cropMode,
+                           backgroundID: backgroundImage.map { ObjectIdentifier($0) })
+        let layer: Composition
+        if let cache = layerCache, cache.key == key {
+            layer = cache.layer
+        } else {
+            guard let made = ImageComposer.layer(base: base, crop: crop, insets: insets, beautify: options,
+                                                 backgroundImage: backgroundImage) else { return nil }
+            layerCache = (key, made)
+            layer = made
+        }
+        let w = CGFloat(layer.image.width), h = CGFloat(layer.image.height)
+        let inset = bounds.insetBy(dx: 12, dy: 12)
+        let scale = min(inset.width / w, inset.height / h)
+        let size = CGSize(width: w * scale, height: h * scale)
+        let rect = CGRect(x: inset.midX - size.width / 2, y: inset.midY - size.height / 2, width: size.width, height: size.height)
+        return Layout(layer: layer, rect: rect, scale: scale)
+    }
+
+    private func docPoint(_ v: CGPoint, _ l: Layout) -> CGPoint {
+        CGPoint(x: (v.x - l.rect.minX) / l.scale - l.layer.offset.x, y: (v.y - l.rect.minY) / l.scale - l.layer.offset.y)
+    }
+
+    private func viewPoint(_ d: CGPoint, _ l: Layout) -> CGPoint {
+        CGPoint(x: l.rect.minX + (d.x + l.layer.offset.x) * l.scale, y: l.rect.minY + (d.y + l.layer.offset.y) * l.scale)
+    }
+
+    private func viewRect(_ r: CGRect, _ l: Layout) -> CGRect {
+        let o = viewPoint(r.origin, l)
+        return CGRect(x: o.x, y: o.y, width: r.width * l.scale, height: r.height * l.scale)
+    }
+
+    // MARK: History
+
+    private func mutate(_ change: (inout EditorState) -> Void) {
+        var next = state
+        change(&next)
+        guard next != state else { return }
+        undoStack.append(state)
+        redoStack.removeAll()
+        state = next
+        needsDisplay = true
+    }
+
+    func undo() {
+        commitText()
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(state)
+        state = previous
+        if selected == nil { selection = nil }
+        needsDisplay = true
+    }
+
+    func redo() {
+        commitText()
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(state)
+        state = next
+        if selected == nil { selection = nil }
+        needsDisplay = true
+    }
+
+    func deleteSelection() {
+        guard let id = selection else { return }
+        mutate { $0.annotations.removeAll { $0.id == id } }
+        selection = nil
+    }
+
+    /// Applies the current style to the selected annotation.
+    func applyStyleToSelection() {
+        guard let id = selection else { return }
+        let style = self.style, stroke = strokeWidth, text = textSize
+        mutate { s in
+            guard let i = s.annotations.firstIndex(where: { $0.id == id }) else { return }
+            var a = s.annotations[i]
+            a.color = style.color
+            a.fill = style.fill
+            switch a.kind {
+            case .arrow, .line, .rectangle, .ellipse: a.width = stroke
+            case .text: a.size = text
+            case .counter: a.size = text * 1.3
+            case .highlight, .pixelate: break
+            }
+            s.annotations[i] = a
+        }
+    }
+
+    /// The level (0...2) that best matches an annotation's size, for the toolbar.
+    func level(of a: Annotation) -> Int {
+        let value: CGFloat, steps: [CGFloat]
+        switch a.kind {
+        case .text: value = a.size; steps = [18, 26, 38]
+        case .counter: value = a.size / 1.3; steps = [18, 26, 38]
+        default: value = a.width; steps = [3, 6, 10]
+        }
+        let px = value / pixelScale
+        return steps.indices.min { abs(steps[$0] - px) < abs(steps[$1] - px) } ?? 1
+    }
+
+    func export() -> Composition? {
+        commitText()
+        return ImageComposer.compose(base: base, crop: state.crop, annotations: state.annotations,
+                                     beautify: beautify, backgroundImage: backgroundImage)
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, let l = currentLayout() else { return }
+        if beautify.background == .transparent || (tool != .crop && !beautify.background.hasPadding && beautify.autoExpand) {
+            Self.checkerColor.setFill()
+            l.rect.fill()
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(l.layer.image, in: l.rect)
+
+        ctx.saveGState()
+        ctx.clip(to: l.rect)
+        ctx.translateBy(x: l.rect.minX, y: l.rect.minY)
+        ctx.scaleBy(x: l.scale, y: l.scale)
+        ctx.translateBy(x: l.layer.offset.x, y: l.layer.offset.y)
+        let source = AnnotationRenderer.PixelSource(image: l.layer.image, offset: l.layer.offset)
+        for a in state.annotations where a.id != editingID {
+            AnnotationRenderer.draw(a, source: source, in: ctx)
+        }
+        if let p = pendingAnnotation() { AnnotationRenderer.draw(p, source: source, in: ctx) }
+        ctx.restoreGState()
+
+        if tool == .crop {
+            drawCropOverlay(l)
+        } else if let a = selected, a.id != editingID {
+            drawSelection(a, l)
+        }
+    }
+
+    private static let checkerColor: NSColor = {
+        let size = NSSize(width: 16, height: 16)
+        let image = NSImage(size: size, flipped: false) { _ in
+            NSColor(white: 0.85, alpha: 1).setFill()
+            NSRect(origin: .zero, size: size).fill()
+            NSColor(white: 0.7, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 8, height: 8).fill()
+            NSRect(x: 8, y: 8, width: 8, height: 8).fill()
+            return true
+        }
+        return NSColor(patternImage: image)
+    }()
+
+    private func drawSelection(_ a: Annotation, _ l: Layout) {
+        let frame = viewRect(a.bounds, l).insetBy(dx: -4, dy: -4)
+        let path = NSBezierPath(rect: frame)
+        path.lineWidth = 1
+        path.setLineDash([4, 3], count: 2, phase: 0)
+        NSColor.controlAccentColor.setStroke()
+        path.stroke()
+        for h in a.handles { drawHandle(at: viewPoint(h, l)) }
+    }
+
+    private func drawHandle(at p: CGPoint) {
+        let r = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
+        let circle = NSBezierPath(ovalIn: r)
+        NSColor.white.setFill()
+        circle.fill()
+        NSColor.controlAccentColor.setStroke()
+        circle.lineWidth = 2
+        circle.stroke()
+    }
+
+    private func drawCropOverlay(_ l: Layout) {
+        let crop = viewRect(state.crop, l)
+        let dim = NSBezierPath(rect: l.rect)
+        dim.append(NSBezierPath(rect: crop).reversed)
+        NSColor.black.withAlphaComponent(0.55).setFill()
+        dim.fill()
+        let border = NSBezierPath(rect: crop)
+        border.lineWidth = 2
+        NSColor.white.setStroke()
+        border.stroke()
+        let thirds = NSBezierPath()
+        for i in 1...2 {
+            let x = crop.minX + crop.width * CGFloat(i) / 3
+            let y = crop.minY + crop.height * CGFloat(i) / 3
+            thirds.move(to: CGPoint(x: x, y: crop.minY)); thirds.line(to: CGPoint(x: x, y: crop.maxY))
+            thirds.move(to: CGPoint(x: crop.minX, y: y)); thirds.line(to: CGPoint(x: crop.maxX, y: y))
+        }
+        thirds.lineWidth = 0.5
+        NSColor.white.withAlphaComponent(0.5).setStroke()
+        thirds.stroke()
+        for p in cropHandles(state.crop) { drawHandle(at: viewPoint(p, l)) }
+    }
+
+    /// Corners then edge midpoints: 0 bl, 1 br, 2 tr, 3 tl, 4 bottom, 5 right, 6 top, 7 left.
+    private func cropHandles(_ r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY),
+         CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.maxX, y: r.midY), CGPoint(x: r.midX, y: r.maxY), CGPoint(x: r.minX, y: r.midY)]
+    }
+
+    private func pendingAnnotation() -> Annotation? {
+        guard case let .draw(s, e)? = drag else { return nil }
+        return makeAnnotation(from: s, to: e)
+    }
+
+    private func makeAnnotation(from s: CGPoint, to e: CGPoint) -> Annotation? {
+        let r = Annotation.rect(from: s, to: e)
+        let big = r.width > 2 && r.height > 2
+        switch tool {
+        case .arrow: return hypot(e.x - s.x, e.y - s.y) > 4 ? .arrow(from: s, to: e, color: style.color, width: strokeWidth) : nil
+        case .line: return hypot(e.x - s.x, e.y - s.y) > 4 ? .line(from: s, to: e, color: style.color, width: strokeWidth) : nil
+        case .rectangle: return big ? .rectangle(r, color: style.color, fill: style.fill, width: strokeWidth) : nil
+        case .ellipse: return big ? .ellipse(r, color: style.color, fill: style.fill, width: strokeWidth) : nil
+        case .highlight: return big ? .highlight(r, color: style.color) : nil
+        case .pixelate: return r.width > 4 && r.height > 4 ? .pixelate(r) : nil
+        case .select, .crop, .text, .counter: return nil
+        }
+    }
+
+    // MARK: Mouse
+
+    private func hitHandle(_ v: CGPoint, _ l: Layout) -> (UUID, Int)? {
+        guard let a = selected else { return nil }
+        for (i, h) in a.handles.enumerated() where hypot(viewPoint(h, l).x - v.x, viewPoint(h, l).y - v.y) <= 8 {
+            return (a.id, i)
+        }
+        return nil
+    }
+
+    private func hitAnnotation(_ d: CGPoint, _ l: Layout) -> Annotation? {
+        let tolerance = 6 / l.scale
+        return state.annotations.reversed().first { $0.hitTest(d, tolerance: tolerance) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        guard let l = currentLayout() else { return }
+        let v = convert(event.locationInWindow, from: nil)
+        let d = docPoint(v, l)
+        dragSnapshot = state
+
+        if tool == .crop {
+            let handles = cropHandles(state.crop)
+            if let i = handles.indices.first(where: { hypot(viewPoint(handles[$0], l).x - v.x, viewPoint(handles[$0], l).y - v.y) <= 10 }) {
+                drag = .crop(handle: i, start: d, original: state.crop)
+            } else if state.crop.contains(d) {
+                drag = .crop(handle: -1, start: d, original: state.crop)
+            }
+            return
+        }
+
+        commitText()
+
+        // Reshape or move the selection from any tool.
+        if let (id, index) = hitHandle(v, l) {
+            drag = .handle(id: id, index: index)
+            frozenLayout = l
+            return
+        }
+        let hit = hitAnnotation(d, l)
+        if let hit, hit.id == selection || tool == .select {
+            if event.clickCount == 2, hit.kind == .text {
+                beginText(editing: hit, layout: l)
+                return
+            }
+            selection = hit.id
+            drag = .move(id: hit.id, last: d)
+            frozenLayout = l
+            needsDisplay = true
+            return
+        }
+
+        switch tool {
+        case .select:
+            selection = nil
+        case .text:
+            if let hit, hit.kind == .text {
+                beginText(editing: hit, layout: l)
+            } else {
+                selection = nil
+                beginText(at: d, layout: l)
+            }
+        case .counter:
+            let next = (state.annotations.filter { $0.kind == .counter }.map(\.number).max() ?? 0) + 1
+            let counter = Annotation.counter(next, at: d, color: style.color, fill: style.fill, size: textSize * 1.3)
+            mutate { $0.annotations.append(counter) }
+            selection = counter.id
+        default:
+            selection = nil
+            drag = .draw(start: d, current: d)
+            frozenLayout = l
+        }
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag, let l = frozenLayout ?? currentLayout() else { return }
+        let d = docPoint(convert(event.locationInWindow, from: nil), l)
+        switch drag {
+        case let .draw(start, _):
+            self.drag = .draw(start: start, current: event.modifierFlags.contains(.shift) ? constrained(start, d) : d)
+        case let .move(id, last):
+            update(id) { $0.moved(by: CGVector(dx: d.x - last.x, dy: d.y - last.y)) }
+            self.drag = .move(id: id, last: d)
+        case let .handle(id, index):
+            update(id) { $0.movingHandle(index, to: d) }
+        case let .crop(handle, start, original):
+            state.crop = cropped(original, handle: handle, delta: CGVector(dx: d.x - start.x, dy: d.y - start.y))
+        }
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            drag = nil
+            frozenLayout = nil
+            needsDisplay = true
+        }
+        if case .draw? = drag, let a = pendingAnnotation() {
+            state.annotations.append(a)
+            selection = a.id
+        }
+        if drag != nil, let snapshot = dragSnapshot, snapshot != state {
+            undoStack.append(snapshot)
+            redoStack.removeAll()
+        }
+        dragSnapshot = nil
+    }
+
+    /// Shift-drag: lines snap to 45°, boxes become squares.
+    private func constrained(_ s: CGPoint, _ e: CGPoint) -> CGPoint {
+        let dx = e.x - s.x, dy = e.y - s.y
+        if tool == .arrow || tool == .line {
+            let angle = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
+            let len = hypot(dx, dy)
+            return CGPoint(x: s.x + len * cos(angle), y: s.y + len * sin(angle))
+        }
+        let side = max(abs(dx), abs(dy))
+        return CGPoint(x: s.x + (dx < 0 ? -side : side), y: s.y + (dy < 0 ? -side : side))
+    }
+
+    private func update(_ id: UUID, _ change: (Annotation) -> Annotation) {
+        guard let i = state.annotations.firstIndex(where: { $0.id == id }) else { return }
+        state.annotations[i] = change(state.annotations[i])
+    }
+
+    private func cropped(_ r: CGRect, handle: Int, delta: CGVector) -> CGRect {
+        let full = ImageComposer.fullRect(base)
+        let minSide: CGFloat = 16
+        if handle < 0 {
+            var moved = r.offsetBy(dx: delta.dx, dy: delta.dy)
+            moved.origin.x = min(max(moved.minX, 0), full.width - r.width)
+            moved.origin.y = min(max(moved.minY, 0), full.height - r.height)
+            return moved.integral
+        }
+        var minX = r.minX, minY = r.minY, maxX = r.maxX, maxY = r.maxY
+        let left = [0, 3, 7].contains(handle), right = [1, 2, 5].contains(handle)
+        let bottom = [0, 1, 4].contains(handle), top = [2, 3, 6].contains(handle)
+        if left { minX = min(max(0, r.minX + delta.dx), maxX - minSide) }
+        if right { maxX = max(min(full.width, r.maxX + delta.dx), minX + minSide) }
+        if bottom { minY = min(max(0, r.minY + delta.dy), maxY - minSide) }
+        if top { maxY = max(min(full.height, r.maxY + delta.dy), minY + minSide) }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).integral
+    }
+
+    // MARK: Keys
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        switch event.keyCode {
+        case 51, 117: // Delete, Forward Delete
+            deleteSelection()
+            return
+        case 53: // Esc
+            if tool == .crop { onToolKey?(.select) } else if selection != nil { selection = nil; needsDisplay = true } else { onCancel?() }
+            return
+        case 36, 76: // Return
+            if tool == .crop { onToolKey?(.select) } else if mods == .command { onDone?() }
+            return
+        case 123, 124, 125, 126: // arrows nudge the selection
+            guard let id = selection else { break }
+            let step: CGFloat = mods.contains(.shift) ? 10 : 1
+            let v: CGVector = [123: CGVector(dx: -step, dy: 0), 124: CGVector(dx: step, dy: 0),
+                               125: CGVector(dx: 0, dy: -step), 126: CGVector(dx: 0, dy: step)][event.keyCode]!
+            mutate { s in
+                if let i = s.annotations.firstIndex(where: { $0.id == id }) { s.annotations[i] = s.annotations[i].moved(by: v) }
+            }
+            return
+        default: break
+        }
+        if mods == .command, ch == "z" { undo(); return }
+        if mods == [.command, .shift], ch == "z" { redo(); return }
+        if mods.isEmpty, let tool = EditorTool.allCases.first(where: { $0.key == ch }) {
+            onToolKey?(tool)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    // MARK: Text
+
+    private func beginText(at d: CGPoint, layout l: Layout) {
+        editingID = nil
+        textOrigin = d
+        showField(text: "", topLeft: d, color: style.color, size: textSize, layout: l)
+    }
+
+    private func beginText(editing a: Annotation, layout l: Layout) {
+        selection = a.id
+        editingID = a.id
+        textOrigin = a.start
+        showField(text: a.text, topLeft: a.start, color: a.color, size: a.size, layout: l)
+        needsDisplay = true
+    }
+
+    private func showField(text: String, topLeft: CGPoint, color: RGBA, size: CGFloat, layout l: Layout) {
+        let field = NSTextField(string: text)
+        field.placeholderString = "Text, then Return"
+        field.font = NSFont(name: "HelveticaNeue-Bold", size: max(12, size * l.scale)) ?? .boldSystemFont(ofSize: max(12, size * l.scale))
+        field.textColor = NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: 1)
+        field.backgroundColor = NSColor.black.withAlphaComponent(0.25)
+        field.drawsBackground = true
+        field.isBordered = false
+        field.focusRingType = .none
+        field.delegate = self
+        field.target = self
+        field.action = #selector(textEntered)
+        field.sizeToFit()
+        let v = viewPoint(topLeft, l)
+        let height = field.frame.height
+        field.frame = NSRect(x: v.x - 2, y: v.y - height, width: max(260, field.frame.width + 40), height: height)
+        addSubview(field)
+        window?.makeFirstResponder(field)
+        textField = field
+    }
+
+    @objc private func textEntered() { commitText() }
+
+    func controlTextDidEndEditing(_ obj: Notification) { commitText() }
+
+    func commitText() {
+        guard let field = textField else { return }
+        textField = nil
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        field.removeFromSuperview()
+        let editing = editingID
+        editingID = nil
+        if let id = editing {
+            if text.isEmpty {
+                mutate { $0.annotations.removeAll { $0.id == id } }
+                selection = nil
+            } else {
+                mutate { s in
+                    if let i = s.annotations.firstIndex(where: { $0.id == id }) { s.annotations[i].text = text }
+                }
+            }
+        } else if !text.isEmpty {
+            let a = Annotation.text(text, topLeft: textOrigin, color: style.color, fill: style.fill, size: textSize)
+            mutate { $0.annotations.append(a) }
+            selection = a.id
+        }
+        needsDisplay = true
+        window?.makeFirstResponder(self)
+    }
+}

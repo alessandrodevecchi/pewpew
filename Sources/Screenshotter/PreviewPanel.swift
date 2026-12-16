@@ -11,6 +11,8 @@ protocol PreviewPanelDelegate: AnyObject {
     /// `terminal` nil means the focused Herdr agent.
     func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?)
     func previewDidRequestEdit(_ panel: PreviewPanel)
+    /// The user moved the preview with its grip.
+    func previewDidMove(_ panel: PreviewPanel)
 }
 
 /// Floating, non-activating window that shows one capture.
@@ -21,6 +23,8 @@ protocol PreviewPanelDelegate: AnyObject {
 final class PreviewPanel: NSPanel {
     let fileURL: URL
     weak var previewDelegate: PreviewPanelDelegate?
+    /// Placed freely instead of in the corner stack.
+    var isDetached = false
     private var autoCloseTimer: Timer?
 
     static let maxThumb = NSSize(width: 260, height: 170)
@@ -95,6 +99,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
     private let imageView = NSImageView()
     private let buttons = NSStackView()
     private let tools = NSStackView()
+    private let grip = MoveGripView()
     private var mouseDownPoint: NSPoint?
 
     init(frame: NSRect, image: NSImage, fileURL: URL) {
@@ -135,7 +140,18 @@ final class PreviewContentView: NSView, NSDraggingSource {
         tools.translatesAutoresizingMaskIntoConstraints = false
         tools.isHidden = true
         addSubview(tools)
+        grip.translatesAutoresizingMaskIntoConstraints = false
+        grip.isHidden = true
+        grip.onMoved = { [weak self] in
+            guard let panel = self?.panel else { return }
+            panel.previewDelegate?.previewDidMove(panel)
+        }
+        addSubview(grip)
         NSLayoutConstraint.activate([
+            grip.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            grip.centerXAnchor.constraint(equalTo: centerXAnchor),
+            grip.widthAnchor.constraint(equalToConstant: 44),
+            grip.heightAnchor.constraint(equalToConstant: 18),
             buttons.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             tools.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
@@ -161,12 +177,14 @@ final class PreviewContentView: NSView, NSDraggingSource {
     override func mouseEntered(with event: NSEvent) {
         buttons.isHidden = false
         tools.isHidden = false
+        grip.isHidden = false
         panel?.cancelAutoClose()
     }
 
     override func mouseExited(with event: NSEvent) {
         buttons.isHidden = true
         tools.isHidden = true
+        grip.isHidden = true
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -257,5 +275,56 @@ final class PreviewContentView: NSView, NSDraggingSource {
     @objc private func copyPathTapped() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(fileURL.path, forType: .string)
+    }
+}
+
+/// Dots at the top of a preview: drag them to move the window. Dragging the image itself
+/// drags the file.
+@MainActor
+final class MoveGripView: NSView {
+    var onMoved: (() -> Void)?
+    private var start: NSPoint?
+    private var origin: NSPoint = .zero
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
+        toolTip = "Drag to move the preview"
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.white.withAlphaComponent(0.9).setFill()
+        let y = bounds.midY - 1.5
+        for i in 0..<4 {
+            let x = bounds.midX - 13.5 + CGFloat(i) * 8
+            NSBezierPath(ovalIn: NSRect(x: x, y: y, width: 3, height: 3)).fill()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        start = NSEvent.mouseLocation
+        origin = window?.frame.origin ?? .zero
+        NSCursor.closedHand.push()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start else { return }
+        let p = NSEvent.mouseLocation
+        window?.setFrameOrigin(NSPoint(x: origin.x + p.x - start.x, y: origin.y + p.y - start.y))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        NSCursor.pop()
+        defer { start = nil }
+        guard let start else { return }
+        let p = NSEvent.mouseLocation
+        if hypot(p.x - start.x, p.y - start.y) > 2 { onMoved?() }
     }
 }

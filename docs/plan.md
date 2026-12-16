@@ -10,6 +10,7 @@ Five phases. Each ends with a check the user can see, and the next phase starts 
 - [x] **Phase 3: core implementation (v0.1).** Built; waiting for the manual check below.
 - [x] **Phase 4: send to Herdr (v0.2).** Built; waiting for the manual check below.
 - [x] **Phase 5: later features.** Annotate, beautify, OCR, pin and capture text built in a first version.
+- [x] **Phase 6: first feedback round.** Editable objects, crop, colors, line tool, drag-out from the editor, free previews, more settings. Waiting for the manual check.
 
 ## Phase 2: validation spikes
 
@@ -40,6 +41,20 @@ Preview button and shortcut that paste the capture path into the focused Herdr a
 
 Annotate, beautify, OCR, pin, in that order. Each gets a short spec update before its code.
 
+## Phase 6: first feedback round
+
+From the first manual test (2026-12-16):
+
+- Annotations stay objects until export: select, move, reshape, recolor, delete; text can be edited again.
+- Quick color presets plus a custom color; a second color fills shapes, backs text and colors counter numbers.
+- Counter numbers drawn off center from the second one on: fixed and covered by a test.
+- Crop by dragging the edges and corners; line tool; custom image and transparent backgrounds.
+- Annotations can go into the padding; an option grows the canvas when one goes past the edge.
+- Drag the edited image out of the editor, or send it to Herdr, without copying first.
+- Previews can be moved with a grip, and a setting opens them next to the capture.
+- Pins get a close button.
+- Settings: actions after capture, window shadow, OCR line joining.
+
 ## Testing
 
 - **Unit tests** in `ScreenshotterCore`, run with `Scripts/test.sh`: file naming, collisions, retention, path quoting, Herdr JSON parsing and target selection.
@@ -53,4 +68,6 @@ Annotate, beautify, OCR, pin, in that order. Each gets a short spec update befor
 - 2026-12-15: build our own app instead of forking. Snapzy has about 311k lines of Swift and Capso about 56k, mostly features this project does not need, and both need full Xcode to build. Both confirmed the approach: no sandbox, plain file URL drag.
 - 2026-12-15: v0.1 captures with `screencapture -i` for the native selection UI; ScreenCaptureKit only if it proves too slow.
 - 2026-12-15: AppKit only, no SwiftUI: the Command Line Tools lack the SwiftUI macro plugin.
+- 2026-12-16: pixelation samples the background and capture, not other annotations, so the editor can draw objects live without composing the whole image on every mouse move.
+- 2026-12-16: not taken from Shottr's settings for now: filename template, JPEG format, downscaling Retina captures, OCR language choice (Vision detects the language), scrolling capture.
 - 2026-12-15: rea was not used. The code signature already showed why Shottr's files are unreadable, and the drag payload can be inspected without installing anything.

@@ -1,7 +1,8 @@
 import AppKit
 import ScreenshotterCore
 
-/// Shows capture previews and stacks them in the chosen corner of the screen.
+/// Shows capture previews: stacked in a corner, or as free windows next to the capture.
+/// A preview the user moved stays where it was put.
 @MainActor
 final class PreviewManager: PreviewPanelDelegate {
     private var panels: [PreviewPanel] = []
@@ -16,25 +17,54 @@ final class PreviewManager: PreviewPanelDelegate {
         self.settings = settings
     }
 
-    func show(_ url: URL) {
-        guard let image = NSImage(contentsOf: url) else { return }
+    /// `near`: screen point where the capture ended, used when previews open next to it.
+    /// `origin`: exact place for the preview, used when it replaces a moved preview.
+    @discardableResult
+    func show(_ url: URL, near point: NSPoint? = nil, origin: NSPoint? = nil) -> PreviewPanel? {
+        guard let image = NSImage(contentsOf: url) else { return nil }
         let panel = PreviewPanel(fileURL: url, image: image)
         panel.previewDelegate = self
         panels.append(panel)
+        if let origin {
+            panel.isDetached = true
+            panel.setFrameOrigin(origin)
+        } else if settings().previewPlacement == .nearCapture, let point {
+            panel.isDetached = true
+            panel.setFrameOrigin(freeOrigin(for: panel.frame.size, near: point))
+        }
         layout()
         panel.orderFrontRegardless()
         panel.startAutoClose(after: settings().autoCloseSeconds)
+        return panel
     }
 
     func relayout() { layout() }
 
-    /// Newest preview nearest the corner, older ones stacked away from it.
+    /// Next to the end of the selection, inside the screen, shifted when another preview is there.
+    private func freeOrigin(for size: NSSize, near point: NSPoint) -> NSPoint {
+        let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        var x = point.x + 18
+        var y = point.y - 18 - size.height
+        if x + size.width > visible.maxX - 8 { x = point.x - 18 - size.width }
+        if y < visible.minY + 8 { y = point.y + 18 }
+        x = min(max(x, visible.minX + 8), visible.maxX - size.width - 8)
+        y = min(max(y, visible.minY + 8), visible.maxY - size.height - 8)
+        var candidate = NSPoint(x: x, y: y)
+        while panels.contains(where: { $0.isDetached && hypot($0.frame.minX - candidate.x, $0.frame.minY - candidate.y) < 12 }) {
+            candidate.x += 24
+            candidate.y -= 24
+        }
+        return candidate
+    }
+
+    /// Stacked previews: newest nearest the corner, older ones stacked away from it.
     private func layout() {
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
         let corner = settings().previewCorner
         var offset: CGFloat = 0
-        for panel in panels.reversed() {
+        for panel in panels.reversed() where !panel.isDetached {
             let size = panel.frame.size
             let x: CGFloat
             switch corner {
@@ -58,60 +88,36 @@ final class PreviewManager: PreviewPanelDelegate {
         layout()
     }
 
-    // MARK: PreviewPanelDelegate
+    // MARK: Shared actions
 
-    func previewDidRequestClose(_ panel: PreviewPanel) { close(panel) }
-
-    func previewDidRequestCopy(_ panel: PreviewPanel) {
+    /// Image data for apps that paste pictures (Claude Code with ⌃V, Slack, Mail), plus the
+    /// file URL for apps that paste files (Finder).
+    func copyToPasteboard(_ url: URL) {
         let pb = NSPasteboard.general
         pb.clearContents()
-        // Image data for apps that paste pictures (Claude Code with ⌃V, Slack, Mail),
-        // plus the file URL for apps that paste files (Finder).
-        var objects: [NSPasteboardWriting] = [panel.fileURL as NSURL]
-        if let image = NSImage(contentsOf: panel.fileURL) { objects.insert(image, at: 0) }
+        var objects: [NSPasteboardWriting] = [url as NSURL]
+        if let image = NSImage(contentsOf: url) { objects.insert(image, at: 0) }
         pb.writeObjects(objects)
-        close(panel)
     }
 
-    func previewDidRequestSave(_ panel: PreviewPanel) {
+    /// Copies the capture to the save folder and returns the new file.
+    @discardableResult
+    func saveCopy(_ url: URL) throws -> URL {
         let folder = settings().saveFolderURL()
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let target = CaptureStore(directory: folder).newCaptureURL()
-            try FileManager.default.copyItem(at: panel.fileURL, to: target)
-            close(panel)
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = "Could not save the capture"
-            alert.informativeText = error.localizedDescription
-            alert.runModal()
-        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = CaptureStore(directory: folder).newCaptureURL()
+        try FileManager.default.copyItem(at: url, to: target)
+        return target
     }
 
-    func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?) {
-        HerdrSender.send(panel.fileURL, to: terminal) { [weak self] error in
-            guard let self else { return }
-            if let error {
-                let alert = NSAlert()
-                alert.messageText = "Could not send to Herdr"
-                alert.informativeText = error.localizedDescription
-                alert.runModal()
-            } else if self.settings().closeAfterDrag {
-                self.close(panel)
-            }
-        }
-    }
-
-    func previewDidRequestEdit(_ panel: PreviewPanel) {
-        panel.cancelAutoClose()
+    /// Opens the editor; `panel` is the preview it replaces when done.
+    func edit(_ url: URL, replacing panel: PreviewPanel? = nil) {
+        panel?.cancelAutoClose()
         var editor: EditorWindowController?
         editor = EditorWindowController(
-            fileURL: panel.fileURL, store: store,
-            onDone: { [weak self] newURL in
-                guard let self else { return }
-                // The edited image replaces the original preview; the original file stays.
-                self.close(panel)
-                self.show(newURL)
+            fileURL: url, store: store,
+            onFinish: { [weak self] newURL, action in
+                self?.finishEdit(newURL, action, replacing: panel)
             },
             onClose: { [weak self] in
                 self?.editors.removeAll { $0 === editor }
@@ -122,7 +128,68 @@ final class PreviewManager: PreviewPanelDelegate {
         editor.showWindow(nil)
     }
 
+    /// The edited image replaces the original preview; the original file stays.
+    private func finishEdit(_ url: URL, _ action: EditorExport, replacing panel: PreviewPanel?) {
+        let origin = panel.flatMap { $0.isDetached ? $0.frame.origin : nil }
+        if let panel { close(panel) }
+        switch action {
+        case .done:
+            show(url, origin: origin)
+        case .copy:
+            copyToPasteboard(url)
+            Toast.show("Copied")
+            show(url, origin: origin)
+        case .dragged:
+            if !settings().closeAfterDrag { show(url, origin: origin) }
+        case .send:
+            if let shown = show(url, origin: origin) { previewDidRequestSend(shown, to: nil) }
+        }
+    }
+
+    private func alert(_ title: String, _ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+
+    // MARK: PreviewPanelDelegate
+
+    func previewDidRequestClose(_ panel: PreviewPanel) { close(panel) }
+
+    func previewDidRequestCopy(_ panel: PreviewPanel) {
+        copyToPasteboard(panel.fileURL)
+        close(panel)
+    }
+
+    func previewDidRequestSave(_ panel: PreviewPanel) {
+        do {
+            try saveCopy(panel.fileURL)
+            close(panel)
+        } catch {
+            alert("Could not save the capture", error)
+        }
+    }
+
+    func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?) {
+        HerdrSender.send(panel.fileURL, to: terminal) { [weak self] error in
+            guard let self else { return }
+            if let error {
+                self.alert("Could not send to Herdr", error)
+            } else if self.settings().closeAfterDrag {
+                self.close(panel)
+            }
+        }
+    }
+
+    func previewDidRequestEdit(_ panel: PreviewPanel) { edit(panel.fileURL, replacing: panel) }
+
     func previewDidFinishDrag(_ panel: PreviewPanel) {
         if settings().closeAfterDrag { close(panel) }
+    }
+
+    func previewDidMove(_ panel: PreviewPanel) {
+        panel.isDetached = true
+        layout()
     }
 }

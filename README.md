@@ -24,9 +24,12 @@ Each capture appears as a floating preview. Drag it into any app, or hover it fo
 
 - send to the focused Herdr agent (`⌘↩`), or right-click to pick another agent;
 - copy (`⌘C`), save (`⌘S`) and close (`Esc`);
-- annotate and beautify (double-click), copy text, pin to screen.
+- annotate and beautify (double-click), copy text, pin to screen;
+- move it with the grip at the top.
 
-Shortcuts, save folder, retention and preview position are in Settings, from the menu bar icon.
+In the editor, objects stay editable: pick the select tool (`V`) to move, reshape, recolor or delete them (`⌫`), and double-click text to change it. Crop (`C`) by dragging the edges. Drag the hand icon into any app to use the edited image directly.
+
+Shortcuts, save folder, retention, preview position and what happens after a capture are in Settings, from the menu bar icon.
 
 ## Build
 

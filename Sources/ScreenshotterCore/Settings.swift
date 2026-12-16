@@ -14,6 +14,14 @@ public enum PreviewCorner: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// How previews are placed on screen.
+public enum PreviewPlacement: String, Codable, CaseIterable, Sendable {
+    /// Stacked in `previewCorner`.
+    case corner
+    /// Free windows that open next to the captured area.
+    case nearCapture
+}
+
 /// User settings. Stored as one JSON value so that new fields get defaults on upgrade.
 public struct Settings: Codable, Equatable, Sendable {
     public var areaHotkey: Hotkey
@@ -28,6 +36,19 @@ public struct Settings: Codable, Equatable, Sendable {
     public var autoCloseSeconds: Int
     public var closeAfterDrag: Bool
     public var playSound: Bool
+    public var previewPlacement: PreviewPlacement
+    /// After a capture: show the preview.
+    public var showPreview: Bool
+    /// After a capture: copy the image to the clipboard.
+    public var copyAfterCapture: Bool
+    /// After a capture: save a copy to `saveFolder`.
+    public var saveAfterCapture: Bool
+    /// After a capture: open the editor instead of the preview.
+    public var openEditorAfterCapture: Bool
+    /// Keep the window shadow in window captures.
+    public var windowShadow: Bool
+    /// OCR: join recognized lines with spaces instead of line breaks.
+    public var ocrJoinLines: Bool
 
     public static let `default` = Settings(
         areaHotkey: .defaultAreaCapture,
@@ -38,12 +59,22 @@ public struct Settings: Codable, Equatable, Sendable {
         previewCorner: .bottomLeft,
         autoCloseSeconds: 0,
         closeAfterDrag: true,
-        playSound: false
+        playSound: false,
+        previewPlacement: .corner,
+        showPreview: true,
+        copyAfterCapture: false,
+        saveAfterCapture: false,
+        openEditorAfterCapture: false,
+        windowShadow: true,
+        ocrJoinLines: false
     )
 
     public init(
         areaHotkey: Hotkey, windowHotkey: Hotkey, textHotkey: Hotkey, saveFolder: String, retentionDays: Int,
-        previewCorner: PreviewCorner, autoCloseSeconds: Int, closeAfterDrag: Bool, playSound: Bool
+        previewCorner: PreviewCorner, autoCloseSeconds: Int, closeAfterDrag: Bool, playSound: Bool,
+        previewPlacement: PreviewPlacement = .corner, showPreview: Bool = true, copyAfterCapture: Bool = false,
+        saveAfterCapture: Bool = false, openEditorAfterCapture: Bool = false, windowShadow: Bool = true,
+        ocrJoinLines: Bool = false
     ) {
         self.areaHotkey = areaHotkey
         self.windowHotkey = windowHotkey
@@ -54,6 +85,13 @@ public struct Settings: Codable, Equatable, Sendable {
         self.autoCloseSeconds = autoCloseSeconds
         self.closeAfterDrag = closeAfterDrag
         self.playSound = playSound
+        self.previewPlacement = previewPlacement
+        self.showPreview = showPreview
+        self.copyAfterCapture = copyAfterCapture
+        self.saveAfterCapture = saveAfterCapture
+        self.openEditorAfterCapture = openEditorAfterCapture
+        self.windowShadow = windowShadow
+        self.ocrJoinLines = ocrJoinLines
     }
 
     // Missing keys fall back to the defaults, so older stored settings keep working.
@@ -69,6 +107,13 @@ public struct Settings: Codable, Equatable, Sendable {
         autoCloseSeconds = try c.decodeIfPresent(Int.self, forKey: .autoCloseSeconds) ?? d.autoCloseSeconds
         closeAfterDrag = try c.decodeIfPresent(Bool.self, forKey: .closeAfterDrag) ?? d.closeAfterDrag
         playSound = try c.decodeIfPresent(Bool.self, forKey: .playSound) ?? d.playSound
+        previewPlacement = try c.decodeIfPresent(PreviewPlacement.self, forKey: .previewPlacement) ?? d.previewPlacement
+        showPreview = try c.decodeIfPresent(Bool.self, forKey: .showPreview) ?? d.showPreview
+        copyAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .copyAfterCapture) ?? d.copyAfterCapture
+        saveAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .saveAfterCapture) ?? d.saveAfterCapture
+        openEditorAfterCapture = try c.decodeIfPresent(Bool.self, forKey: .openEditorAfterCapture) ?? d.openEditorAfterCapture
+        windowShadow = try c.decodeIfPresent(Bool.self, forKey: .windowShadow) ?? d.windowShadow
+        ocrJoinLines = try c.decodeIfPresent(Bool.self, forKey: .ocrJoinLines) ?? d.ocrJoinLines
     }
 
     /// `saveFolder` with `~` expanded.

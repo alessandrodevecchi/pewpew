@@ -54,7 +54,7 @@ enum TextRecognizer {
         let codes: [String]
     }
 
-    static func recognize(_ url: URL) async -> Result {
+    static func recognize(_ url: URL, joinLines: Bool = false) async -> Result {
         await Task.detached(priority: .userInitiated) {
             let handler = VNImageRequestHandler(url: url)
             let textRequest = VNRecognizeTextRequest()
@@ -65,14 +65,14 @@ enum TextRecognizer {
             try? handler.perform([textRequest, codeRequest])
             let lines = (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string }
             let codes = (codeRequest.results ?? []).compactMap(\.payloadStringValue)
-            return Result(text: lines.joined(separator: "\n"), codes: codes)
+            return Result(text: lines.joined(separator: joinLines ? " " : "\n"), codes: codes)
         }.value
     }
 
     /// Recognizes `url` and copies the result: text first, else QR payloads.
-    @MainActor static func copyText(from url: URL) {
+    @MainActor static func copyText(from url: URL, joinLines: Bool = false) {
         Task {
-            let result = await recognize(url)
+            let result = await recognize(url, joinLines: joinLines)
             let output = result.text.isEmpty ? result.codes.joined(separator: "\n") : result.text
             guard !output.isEmpty else {
                 Toast.show("No text found")
@@ -125,6 +125,15 @@ final class PinWindow: NSPanel {
         view.layer?.borderWidth = 1
         view.layer?.borderColor = NSColor.white.withAlphaComponent(0.3).cgColor
         view.owner = self
+        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!, target: self, action: #selector(closeTapped))
+        close.bezelStyle = .circular
+        close.controlSize = .small
+        close.toolTip = "Close (Esc)"
+        close.frame = NSRect(x: 6, y: size.height - 28, width: 22, height: 22)
+        close.autoresizingMask = [.maxXMargin, .minYMargin]
+        close.isHidden = true
+        view.addSubview(close)
+        view.closeButton = close
         contentView = view
         center()
     }
@@ -175,6 +184,16 @@ final class PinWindow: NSPanel {
 @MainActor
 final class PinImageView: NSImageView {
     weak var owner: PinWindow?
+    weak var closeButton: NSButton?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { closeButton?.isHidden = false }
+    override func mouseExited(with event: NSEvent) { closeButton?.isHidden = true }
 
     override var mouseDownCanMoveWindow: Bool { true }
 

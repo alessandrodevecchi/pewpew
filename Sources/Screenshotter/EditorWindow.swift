@@ -1,86 +1,53 @@
 import AppKit
 import ScreenshotterCore
+import UniformTypeIdentifiers
 
-enum EditorTool: Int, CaseIterable {
-    case arrow, rectangle, ellipse, text, highlight, pixelate, counter
-
-    var symbol: String {
-        switch self {
-        case .arrow: return "arrow.up.right"
-        case .rectangle: return "rectangle"
-        case .ellipse: return "circle"
-        case .text: return "textformat"
-        case .highlight: return "highlighter"
-        case .pixelate: return "mosaic"
-        case .counter: return "1.circle"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .arrow: return "Arrow (A)"
-        case .rectangle: return "Rectangle (R)"
-        case .ellipse: return "Ellipse (O)"
-        case .text: return "Text (T)"
-        case .highlight: return "Highlight (H)"
-        case .pixelate: return "Pixelate (B)"
-        case .counter: return "Counter (N)"
-        }
-    }
-
-    var key: String {
-        switch self {
-        case .arrow: return "a"
-        case .rectangle: return "r"
-        case .ellipse: return "o"
-        case .text: return "t"
-        case .highlight: return "h"
-        case .pixelate: return "b"
-        case .counter: return "n"
-        }
-    }
+/// How the user finished editing; the preview manager decides what follows.
+enum EditorExport {
+    case done, copy, dragged, send
 }
 
-/// Editor for one capture: annotations plus beautify options. "Done" writes a new PNG
-/// next to the original in the captures folder and hands it back.
+/// Editor for one capture: annotations, crop and beautify. Every export writes a new PNG in
+/// the captures folder; the original file stays.
 @MainActor
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
-    private let sourceURL: URL
-    private let base: CGImage
     private let dpi: CGFloat
     private let store: CaptureStore
-    private let onDone: (URL) -> Void
+    private let onFinish: (URL, EditorExport) -> Void
     private let onClose: () -> Void
     private let canvas: CanvasView
     private let toolControl = NSSegmentedControl()
+    private var swatches: [NSButton] = []
     private let colorWell = NSColorWell()
+    private let fillPopup = NSPopUpButton()
     private let widthPopup = NSPopUpButton()
     private let backgroundPopup = NSPopUpButton()
     private let cornerSlider = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let paddingSlider = NSSlider(value: 0.08, minValue: 0.02, maxValue: 0.25, target: nil, action: nil)
     private let shadowCheck = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
+    private let expandCheck = NSButton(checkboxWithTitle: "Grow canvas", target: nil, action: nil)
+    private var lastBackgroundIndex = 0
+    private var exported: (state: EditorState, beautify: BeautifyOptions, url: URL)?
 
-    init?(fileURL: URL, store: CaptureStore, onDone: @escaping (URL) -> Void, onClose: @escaping () -> Void) {
+    init?(fileURL: URL, store: CaptureStore, onFinish: @escaping (URL, EditorExport) -> Void, onClose: @escaping () -> Void) {
         guard let image = ImageComposer.loadImage(fileURL) else { return nil }
-        self.sourceURL = fileURL
-        self.base = image
         self.dpi = ImageComposer.dpi(of: fileURL)
         self.store = store
-        self.onDone = onDone
+        self.onFinish = onFinish
         self.onClose = onClose
         self.canvas = CanvasView(base: image, pixelScale: max(1, dpi / 72))
 
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1400, height: 900)
         let pointSize = NSSize(width: CGFloat(image.width) * 72 / dpi, height: CGFloat(image.height) * 72 / dpi)
-        let fit = min(1, (screen.width * 0.8) / max(pointSize.width, 1), (screen.height * 0.75) / max(pointSize.height, 1))
-        let canvasSize = NSSize(width: max(560, pointSize.width * fit), height: max(320, pointSize.height * fit))
+        let fit = min(1, (screen.width * 0.8) / max(pointSize.width, 1), (screen.height * 0.7) / max(pointSize.height, 1))
+        let canvasSize = NSSize(width: max(940, pointSize.width * fit + 120), height: max(380, pointSize.height * fit + 120))
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: canvasSize.width + 32, height: canvasSize.height + 110),
             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Edit \(fileURL.deletingPathExtension().lastPathComponent)"
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 720, height: 420)
+        window.minSize = NSSize(width: 980, height: 460)
         super.init(window: window)
         window.delegate = self
         buildUI()
@@ -89,7 +56,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func windowWillClose(_ notification: Notification) { onClose() }
+    func windowWillClose(_ notification: Notification) {
+        if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.orderOut(nil) }
+        onClose()
+    }
 
     // MARK: UI
 
@@ -99,61 +69,93 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         for tool in EditorTool.allCases {
             toolControl.setImage(NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.title), forSegment: tool.rawValue)
             toolControl.setToolTip(tool.title, forSegment: tool.rawValue)
-            toolControl.setWidth(34, forSegment: tool.rawValue)
+            toolControl.setWidth(32, forSegment: tool.rawValue)
         }
-        toolControl.selectedSegment = 0
+        toolControl.selectedSegment = EditorTool.arrow.rawValue
+        canvas.tool = .arrow
         toolControl.target = self
         toolControl.action = #selector(toolChanged)
 
-        colorWell.color = NSColor(srgbRed: RGBA.red.r, green: RGBA.red.g, blue: RGBA.red.b, alpha: 1)
+        let palette = NSStackView()
+        palette.spacing = 3
+        for (i, color) in RGBA.presets.enumerated() {
+            let b = NSButton(image: Self.swatch(color, selected: false), target: self, action: #selector(swatchTapped(_:)))
+            b.isBordered = false
+            b.tag = i
+            b.toolTip = "Color"
+            b.setButtonType(.momentaryChange)
+            swatches.append(b)
+            palette.addArrangedSubview(b)
+        }
         colorWell.target = self
-        colorWell.action = #selector(colorChanged)
-        colorWell.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        colorWell.action = #selector(colorWellChanged)
+        colorWell.toolTip = "Custom color"
+        colorWell.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        palette.addArrangedSubview(colorWell)
+
+        fillPopup.toolTip = "Fill: shape inside, text background, counter number"
+        rebuildFillMenu()
+        fillPopup.target = self
+        fillPopup.action = #selector(fillChanged)
 
         widthPopup.addItems(withTitles: ["Thin", "Medium", "Thick"])
         widthPopup.selectItem(at: 1)
         widthPopup.target = self
         widthPopup.action = #selector(widthChanged)
 
-        let undo = NSButton(image: NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Undo")!, target: self, action: #selector(undoTapped))
-        undo.toolTip = "Undo (⌘Z)"
-        undo.bezelStyle = .rounded
+        let undo = iconButton("arrow.uturn.backward", tip: "Undo (⌘Z)", action: #selector(undoTapped))
+        let redo = iconButton("arrow.uturn.forward", tip: "Redo (⇧⌘Z)", action: #selector(redoTapped))
+        let delete = iconButton("trash", tip: "Delete the selected object (⌫)", action: #selector(deleteTapped))
 
         backgroundPopup.addItems(withTitles: BeautifyBackground.allCases.map(\.title))
         backgroundPopup.target = self
-        backgroundPopup.action = #selector(beautifyChanged)
-        cornerSlider.target = self
-        cornerSlider.action = #selector(beautifyChanged)
+        backgroundPopup.action = #selector(backgroundChanged)
+        for control in [cornerSlider, paddingSlider] {
+            control.target = self
+            control.action = #selector(beautifyChanged)
+            control.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        }
         cornerSlider.toolTip = "Rounded corners"
-        cornerSlider.widthAnchor.constraint(equalToConstant: 80).isActive = true
-        paddingSlider.target = self
-        paddingSlider.action = #selector(beautifyChanged)
         paddingSlider.toolTip = "Padding"
-        paddingSlider.widthAnchor.constraint(equalToConstant: 80).isActive = true
         shadowCheck.state = .on
         shadowCheck.target = self
         shadowCheck.action = #selector(beautifyChanged)
+        expandCheck.toolTip = "Add space around the capture when an object goes past its edge"
+        expandCheck.target = self
+        expandCheck.action = #selector(beautifyChanged)
 
+        let drag = DragOutView { [weak self] in self?.exportURL() }
+        drag.onDropped = { [weak self] url in self?.finish(url, .dragged) }
         let copy = NSButton(title: "Copy", target: self, action: #selector(copyTapped))
         copy.keyEquivalent = "c"
         copy.keyEquivalentModifierMask = .command
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelTapped))
-        cancel.keyEquivalent = "\u{1b}"
         let done = NSButton(title: "Done", target: self, action: #selector(doneTapped))
         done.keyEquivalent = "\r"
+        done.keyEquivalentModifierMask = .command
+        done.toolTip = "Done (⌘↩)"
         done.bezelColor = .controlAccentColor
 
-        let tools = NSStackView(views: [toolControl, colorWell, widthPopup, undo])
+        let tools = NSStackView(views: [toolControl, palette, NSTextField(labelWithString: "Fill"), fillPopup, widthPopup, undo, redo, delete])
         tools.spacing = 8
+        tools.setCustomSpacing(14, after: toolControl)
+        tools.setCustomSpacing(14, after: palette)
+
         let beautify = NSStackView(views: [
             NSTextField(labelWithString: "Background"), backgroundPopup,
             NSTextField(labelWithString: "Corners"), cornerSlider,
-            NSTextField(labelWithString: "Padding"), paddingSlider, shadowCheck,
+            NSTextField(labelWithString: "Padding"), paddingSlider, shadowCheck, expandCheck,
         ])
         beautify.spacing = 6
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let actions = NSStackView(views: [beautify, spacer, cancel, copy, done])
+        var actionViews: [NSView] = [beautify, spacer, drag]
+        if HerdrSender.isAvailable {
+            actionViews.append(iconButton("paperplane", tip: "Send to the focused Herdr agent", action: #selector(sendTapped)))
+        }
+        actionViews += [cancel, copy, done]
+        let actions = NSStackView(views: actionViews)
         actions.spacing = 8
 
         canvas.translatesAutoresizingMaskIntoConstraints = false
@@ -181,9 +183,93 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             self?.toolControl.selectedSegment = tool.rawValue
             self?.toolChanged()
         }
-        canvas.onUndo = { [weak self] in self?.undoTapped() }
-        widthChanged()
-        colorChanged()
+        canvas.onSelectionChanged = { [weak self] a in self?.selectionChanged(a) }
+        canvas.onCancel = { [weak self] in self?.close() }
+        canvas.onDone = { [weak self] in self?.doneTapped() }
+        refreshSwatches()
+    }
+
+    private func iconButton(_ symbol: String, tip: String, action: Selector) -> NSButton {
+        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
+        b.toolTip = tip
+        b.bezelStyle = .rounded
+        return b
+    }
+
+    static func swatch(_ c: RGBA?, selected: Bool, size: CGFloat = 18) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+            if let c {
+                NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a).setFill()
+                circle.fill()
+            } else {
+                let slash = NSBezierPath()
+                slash.move(to: CGPoint(x: rect.minX + 4, y: rect.minY + 4))
+                slash.line(to: CGPoint(x: rect.maxX - 4, y: rect.maxY - 4))
+                NSColor.systemRed.setStroke()
+                slash.lineWidth = 1.5
+                slash.stroke()
+            }
+            NSColor.separatorColor.setStroke()
+            circle.lineWidth = 1
+            circle.stroke()
+            if selected {
+                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
+                NSColor.controlAccentColor.setStroke()
+                ring.lineWidth = 1.5
+                ring.stroke()
+            }
+            return true
+        }
+    }
+
+    private func rebuildFillMenu() {
+        fillPopup.removeAllItems()
+        let menu = fillPopup.menu!
+        let none = menu.addItem(withTitle: "None", action: nil, keyEquivalent: "")
+        none.image = Self.swatch(nil, selected: false, size: 14)
+        for c in RGBA.presets {
+            let item = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+            item.image = Self.swatch(c, selected: false, size: 14)
+            item.representedObject = c
+        }
+        menu.addItem(withTitle: "Custom…", action: nil, keyEquivalent: "")
+        selectFill(canvas.style.fill)
+    }
+
+    private func selectFill(_ fill: RGBA?) {
+        guard let fill else { fillPopup.selectItem(at: 0); return }
+        if let i = RGBA.presets.firstIndex(of: fill) {
+            fillPopup.selectItem(at: i + 1)
+        } else {
+            // A custom color shows as an extra item above "Custom…".
+            let menu = fillPopup.menu!
+            let customIndex = menu.numberOfItems - 1
+            if customIndex == RGBA.presets.count + 2 { menu.removeItem(at: customIndex - 1) }
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.image = Self.swatch(fill, selected: false, size: 14)
+            item.representedObject = fill
+            menu.insertItem(item, at: menu.numberOfItems - 1)
+            fillPopup.selectItem(at: menu.numberOfItems - 2)
+        }
+    }
+
+    private func refreshSwatches() {
+        let current = canvas.style.color
+        for (i, b) in swatches.enumerated() {
+            b.image = Self.swatch(RGBA.presets[i], selected: RGBA.presets[i] == current)
+        }
+        colorWell.color = NSColor(srgbRed: current.r, green: current.g, blue: current.b, alpha: 1)
+    }
+
+    private func selectionChanged(_ a: Annotation?) {
+        guard let a else { return }
+        canvas.style.color = a.color
+        canvas.style.fill = a.fill
+        canvas.style.level = canvas.level(of: a)
+        widthPopup.selectItem(at: canvas.style.level)
+        selectFill(a.fill)
+        refreshSwatches()
     }
 
     // MARK: Actions
@@ -193,33 +279,98 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         window?.makeFirstResponder(canvas)
     }
 
-    @objc private func colorChanged() {
+    private func setColor(_ c: RGBA) {
+        canvas.style.color = c
+        refreshSwatches()
+        canvas.applyStyleToSelection()
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc private func swatchTapped(_ sender: NSButton) { setColor(RGBA.presets[sender.tag]) }
+
+    @objc private func colorWellChanged() {
         let c = colorWell.color.usingColorSpace(.sRGB) ?? .red
-        canvas.color = RGBA(c.redComponent, c.greenComponent, c.blueComponent, 1)
+        setColor(RGBA(c.redComponent, c.greenComponent, c.blueComponent, 1))
+    }
+
+    @objc private func fillChanged() {
+        let index = fillPopup.indexOfSelectedItem
+        if index == 0 {
+            canvas.style.fill = nil
+        } else if index == fillPopup.numberOfItems - 1 {
+            // Custom…: the shared color panel reports to this controller until the next pick.
+            colorWell.deactivate()
+            let panel = NSColorPanel.shared
+            panel.setTarget(self)
+            panel.setAction(#selector(fillPanelChanged(_:)))
+            panel.color = canvas.style.fill.map { NSColor(srgbRed: $0.r, green: $0.g, blue: $0.b, alpha: 1) } ?? .white
+            panel.orderFront(nil)
+            selectFill(canvas.style.fill)
+            return
+        } else if let c = fillPopup.selectedItem?.representedObject as? RGBA {
+            canvas.style.fill = c
+        }
+        canvas.applyStyleToSelection()
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc private func fillPanelChanged(_ sender: NSColorPanel) {
+        let c = sender.color.usingColorSpace(.sRGB) ?? .white
+        let fill = RGBA(c.redComponent, c.greenComponent, c.blueComponent, 1)
+        canvas.style.fill = fill
+        selectFill(fill)
+        canvas.applyStyleToSelection()
     }
 
     @objc private func widthChanged() {
-        canvas.strokeLevel = widthPopup.indexOfSelectedItem
+        canvas.style.level = widthPopup.indexOfSelectedItem
+        canvas.applyStyleToSelection()
+        window?.makeFirstResponder(canvas)
     }
 
     @objc private func undoTapped() { canvas.undo() }
+    @objc private func redoTapped() { canvas.redo() }
+    @objc private func deleteTapped() { canvas.deleteSelection() }
+
+    @objc private func backgroundChanged() {
+        let choice = BeautifyBackground.allCases[backgroundPopup.indexOfSelectedItem]
+        if choice == .custom {
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.image]
+            panel.message = "Choose a background image"
+            guard panel.runModal() == .OK, let url = panel.url, let image = ImageComposer.loadImage(url) else {
+                backgroundPopup.selectItem(at: lastBackgroundIndex)
+                return
+            }
+            canvas.backgroundImage = image
+        }
+        lastBackgroundIndex = backgroundPopup.indexOfSelectedItem
+        beautifyChanged()
+    }
 
     @objc private func beautifyChanged() {
         let background = BeautifyBackground.allCases[backgroundPopup.indexOfSelectedItem]
-        let shorter = CGFloat(min(base.width, base.height))
+        let shorter = CGFloat(min(canvas.state.crop.width, canvas.state.crop.height))
         canvas.beautify = BeautifyOptions(
             background: background,
             padding: CGFloat(paddingSlider.doubleValue),
             cornerRadius: CGFloat(cornerSlider.doubleValue) * shorter * 0.08,
-            shadow: shadowCheck.state == .on)
+            shadow: shadowCheck.state == .on,
+            autoExpand: expandCheck.state == .on)
+        window?.makeFirstResponder(canvas)
     }
 
-    private func renderToFile() -> URL? {
-        canvas.commitText()
-        guard let image = ImageComposer.compose(base: base, annotations: canvas.annotations, beautify: canvas.beautify) else { return nil }
+    /// Writes the edited image once per change and reuses the file.
+    private func exportURL() -> URL? {
+        if let exported, exported.state == canvas.state, exported.beautify == canvas.beautify,
+           FileManager.default.fileExists(atPath: exported.url.path) {
+            return exported.url
+        }
+        guard let composition = canvas.export() else { return nil }
         let url = store.newCaptureURL()
         do {
-            try ImageComposer.writePNG(image, to: url, dpi: dpi)
+            try ImageComposer.writePNG(composition.image, to: url, dpi: dpi)
+            exported = (canvas.state, canvas.beautify, url)
             return url
         } catch {
             NSAlert(error: error).runModal()
@@ -227,215 +378,63 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc private func copyTapped() {
-        guard let url = renderToFile(), let image = NSImage(contentsOf: url) else { return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.writeObjects([image, url as NSURL])
-        Toast.show("Copied")
-        onDone(url)
+    private func finish(_ url: URL, _ action: EditorExport) {
+        onFinish(url, action)
         close()
     }
 
-    @objc private func doneTapped() {
-        guard let url = renderToFile() else { return }
-        onDone(url)
-        close()
-    }
-
+    @objc private func copyTapped() { if let url = exportURL() { finish(url, .copy) } }
+    @objc private func doneTapped() { if let url = exportURL() { finish(url, .done) } }
+    @objc private func sendTapped() { if let url = exportURL() { finish(url, .send) } }
     @objc private func cancelTapped() { close() }
 }
 
-/// Shows the capture and turns mouse drags into annotations.
+/// Grip the user drags straight into another app; it exports the edited image on the fly.
 @MainActor
-final class CanvasView: NSView, NSTextFieldDelegate {
-    var tool: EditorTool = .arrow { didSet { commitText() } }
-    var color: RGBA = .red
-    var strokeLevel = 1
-    var beautify = BeautifyOptions.plain { didSet { recompose() } }
-    private(set) var annotations: [Annotation] = []
-    var onToolKey: ((EditorTool) -> Void)?
-    var onUndo: (() -> Void)?
+final class DragOutView: NSView, NSDraggingSource {
+    private let provider: () -> URL?
+    var onDropped: ((URL) -> Void)?
+    private var url: URL?
 
-    private let base: CGImage
-    private let pixelScale: CGFloat
-    private var composed: CGImage
-    private var dragStart: CGPoint?
-    private var dragCurrent: CGPoint?
-    private var counter = 1
-    private var textField: NSTextField?
-    private var textPoint: CGPoint = .zero
-
-    init(base: CGImage, pixelScale: CGFloat) {
-        self.base = base
-        self.pixelScale = pixelScale
-        self.composed = base
-        super.init(frame: .zero)
+    init(provider: @escaping () -> URL?) {
+        self.provider = provider
+        super.init(frame: NSRect(x: 0, y: 0, width: 34, height: 26))
         wantsLayer = true
-        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
         layer?.cornerRadius = 6
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor.separatorColor.cgColor
+        toolTip = "Drag the edited image into any app"
+        let icon = NSImageView(image: NSImage(systemSymbolName: "hand.draw", accessibilityDescription: "Drag out")!)
+        icon.frame = bounds.insetBy(dx: 7, dy: 4)
+        icon.autoresizingMask = [.width, .height]
+        addSubview(icon)
+        widthAnchor.constraint(equalToConstant: 34).isActive = true
+        heightAnchor.constraint(equalToConstant: 26).isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var acceptsFirstResponder: Bool { true }
-    override var isFlipped: Bool { false }
-
-    private var strokeWidth: CGFloat { [3, 6, 10][strokeLevel] * pixelScale }
-    private var textSize: CGFloat { [18, 26, 38][strokeLevel] * pixelScale }
-
-    /// Padding the beautify step adds around the capture, in image pixels.
-    private var padding: CGFloat {
-        beautify.background == .none ? 0 : (CGFloat(min(base.width, base.height)) * beautify.padding).rounded()
-    }
-
-    /// Where the composed image is drawn, and its scale from image pixels to view points.
-    private var layout: (rect: CGRect, scale: CGFloat) {
-        let w = CGFloat(composed.width), h = CGFloat(composed.height)
-        let inset = bounds.insetBy(dx: 8, dy: 8)
-        let scale = min(inset.width / w, inset.height / h)
-        let size = CGSize(width: w * scale, height: h * scale)
-        let origin = CGPoint(x: inset.midX - size.width / 2, y: inset.midY - size.height / 2)
-        return (CGRect(origin: origin, size: size), scale)
-    }
-
-    private func imagePoint(_ viewPoint: CGPoint) -> CGPoint {
-        let (rect, scale) = layout
-        return CGPoint(x: (viewPoint.x - rect.minX) / scale - padding, y: (viewPoint.y - rect.minY) / scale - padding)
-    }
-
-    private func recompose() {
-        composed = ImageComposer.compose(base: base, annotations: annotations, beautify: beautify) ?? base
-        needsDisplay = true
-    }
-
-    func undo() {
-        commitText()
-        guard !annotations.isEmpty else { return }
-        if case .counter = annotations.removeLast() { counter = max(1, counter - 1) }
-        recompose()
-    }
-
-    // MARK: Drawing
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let (rect, scale) = layout
-        ctx.interpolationQuality = .high
-        ctx.draw(composed, in: rect)
-        // The shape being dragged, drawn over the cached composition.
-        if let a = pendingAnnotation() {
-            ctx.saveGState()
-            ctx.translateBy(x: rect.minX, y: rect.minY)
-            ctx.scaleBy(x: scale, y: scale)
-            ctx.translateBy(x: padding, y: padding)
-            ctx.clip(to: CGRect(x: 0, y: 0, width: base.width, height: base.height))
-            AnnotationRenderer.draw(a, base: base, in: ctx)
-            ctx.restoreGState()
-        }
-    }
-
-    private func pendingAnnotation() -> Annotation? {
-        guard let s = dragStart, let e = dragCurrent else { return nil }
-        return makeAnnotation(from: s, to: e)
-    }
-
-    private func makeAnnotation(from s: CGPoint, to e: CGPoint) -> Annotation? {
-        let r = Annotation.rect(from: s, to: e)
-        switch tool {
-        case .arrow: return hypot(e.x - s.x, e.y - s.y) > 4 ? .arrow(from: s, to: e, color: color, width: strokeWidth) : nil
-        case .rectangle: return r.width > 2 && r.height > 2 ? .rectangle(r, color: color, width: strokeWidth) : nil
-        case .ellipse: return r.width > 2 && r.height > 2 ? .ellipse(r, color: color, width: strokeWidth) : nil
-        case .highlight: return r.width > 2 && r.height > 2 ? .highlight(r, color: color) : nil
-        case .pixelate: return r.width > 4 && r.height > 4 ? .pixelate(r) : nil
-        case .text, .counter: return nil
-        }
-    }
-
-    // MARK: Mouse
-
-    override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        let p = imagePoint(convert(event.locationInWindow, from: nil))
-        switch tool {
-        case .counter:
-            annotations.append(.counter(counter, at: p, color: color, size: textSize * 1.3))
-            counter += 1
-            recompose()
-        case .text:
-            commitText()
-            beginText(at: convert(event.locationInWindow, from: nil), imagePoint: p)
-        default:
-            dragStart = p
-            dragCurrent = p
-        }
-    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 
     override func mouseDragged(with event: NSEvent) {
-        guard dragStart != nil else { return }
-        dragCurrent = imagePoint(convert(event.locationInWindow, from: nil))
-        needsDisplay = true
+        guard let url = provider(), let image = NSImage(contentsOf: url) else { return }
+        self.url = url
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        let thumb = PreviewPanel.thumbSize(for: image.size)
+        let origin = convert(event.locationInWindow, from: nil)
+        item.setDraggingFrame(NSRect(x: origin.x - thumb.width / 2, y: origin.y - thumb.height / 2, width: thumb.width, height: thumb.height), contents: image)
+        beginDraggingSession(with: [item], event: event, source: self)
     }
 
-    override func mouseUp(with event: NSEvent) {
-        defer { dragStart = nil; dragCurrent = nil; needsDisplay = true }
-        guard let s = dragStart else { return }
-        let e = imagePoint(convert(event.locationInWindow, from: nil))
-        if let a = makeAnnotation(from: s, to: e) {
-            annotations.append(a)
-            recompose()
-        }
+    nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? [.copy, .generic] : []
     }
 
-    override func keyDown(with event: NSEvent) {
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if mods == .command, event.charactersIgnoringModifiers == "z" {
-            onUndo?()
-            return
+    nonisolated func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        guard operation != [] else { return }
+        MainActor.assumeIsolated {
+            guard let url else { return }
+            DispatchQueue.main.async { [weak self] in self?.onDropped?(url) }
         }
-        if mods.isEmpty, let ch = event.charactersIgnoringModifiers?.lowercased(),
-           let tool = EditorTool.allCases.first(where: { $0.key == ch }) {
-            onToolKey?(tool)
-            return
-        }
-        super.keyDown(with: event)
-    }
-
-    // MARK: Text
-
-    private func beginText(at viewPoint: CGPoint, imagePoint: CGPoint) {
-        let field = NSTextField(string: "")
-        field.placeholderString = "Text, then Return"
-        field.font = .boldSystemFont(ofSize: max(13, textSize * layout.scale))
-        field.textColor = NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: 1)
-        field.backgroundColor = NSColor.black.withAlphaComponent(0.25)
-        field.drawsBackground = true
-        field.isBordered = false
-        field.focusRingType = .none
-        field.delegate = self
-        field.target = self
-        field.action = #selector(textEntered)
-        field.sizeToFit()
-        field.frame = NSRect(x: viewPoint.x, y: viewPoint.y, width: 260, height: field.frame.height)
-        addSubview(field)
-        window?.makeFirstResponder(field)
-        textField = field
-        textPoint = imagePoint
-    }
-
-    @objc private func textEntered() { commitText() }
-
-    func controlTextDidEndEditing(_ obj: Notification) { commitText() }
-
-    func commitText() {
-        guard let field = textField else { return }
-        textField = nil
-        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        field.removeFromSuperview()
-        if !text.isEmpty {
-            annotations.append(.text(text, at: textPoint, color: color, size: textSize))
-            recompose()
-        }
-        window?.makeFirstResponder(self)
     }
 }

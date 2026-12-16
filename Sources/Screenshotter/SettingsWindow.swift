@@ -73,7 +73,7 @@ final class SettingsWindowController: NSWindowController {
         self.settings = settings
         self.onChange = onChange
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 560),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Screenshotter Settings"
         window.isReleasedWhenClosed = false
@@ -111,8 +111,10 @@ final class SettingsWindowController: NSWindowController {
         retention.tag = 0
 
         let corner = NSPopUpButton()
-        corner.addItems(withTitles: PreviewCorner.allCases.map(\.title))
-        corner.selectItem(at: PreviewCorner.allCases.firstIndex(of: settings.previewCorner) ?? 0)
+        corner.addItems(withTitles: PreviewCorner.allCases.map { "Stacked, \($0.title.lowercased())" } + ["Free, next to the capture"])
+        corner.selectItem(at: settings.previewPlacement == .nearCapture
+            ? PreviewCorner.allCases.count
+            : PreviewCorner.allCases.firstIndex(of: settings.previewCorner) ?? 0)
         corner.target = self
         corner.action = #selector(cornerChanged(_:))
 
@@ -130,16 +132,28 @@ final class SettingsWindowController: NSWindowController {
         let login = NSButton(checkboxWithTitle: "Open at login", target: self, action: #selector(loginChanged(_:)))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
 
+        let showPreview = checkbox("Show preview", settings.showPreview) { $0.showPreview = $1 }
+        let copyAfter = checkbox("Copy", settings.copyAfterCapture) { $0.copyAfterCapture = $1 }
+        let saveAfter = checkbox("Save", settings.saveAfterCapture) { $0.saveAfterCapture = $1 }
+        let editorAfter = checkbox("Open editor", settings.openEditorAfterCapture) { $0.openEditorAfterCapture = $1 }
+        let afterRow = NSStackView(views: [showPreview, copyAfter, saveAfter, editorAfter])
+        afterRow.spacing = 12
+        let shadow = checkbox("Keep the window shadow in window captures", settings.windowShadow) { $0.windowShadow = $1 }
+        let joinLines = checkbox("Join recognized lines (OCR) into one paragraph", settings.ocrJoinLines) { $0.ocrJoinLines = $1 }
+
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: "Capture area:"), area],
             [NSTextField(labelWithString: "Capture window:"), window],
             [NSTextField(labelWithString: "Capture text (OCR):"), text],
+            [NSTextField(labelWithString: "After capture:"), afterRow],
             [NSTextField(labelWithString: "Save to:"), folderRow],
             [NSTextField(labelWithString: "Keep unsaved captures:"), retention],
-            [NSTextField(labelWithString: "Show previews:"), corner],
+            [NSTextField(labelWithString: "Previews:"), corner],
             [NSTextField(labelWithString: "Close previews:"), autoClose],
             [NSGridCell.emptyContentView, closeAfterDrag],
             [NSGridCell.emptyContentView, sound],
+            [NSGridCell.emptyContentView, shadow],
+            [NSGridCell.emptyContentView, joinLines],
             [NSGridCell.emptyContentView, login],
         ])
         grid.column(at: 0).xPlacement = .trailing
@@ -187,7 +201,27 @@ final class SettingsWindowController: NSWindowController {
     }
 
     @objc private func cornerChanged(_ sender: NSPopUpButton) {
-        settings.previewCorner = PreviewCorner.allCases[sender.indexOfSelectedItem]
+        let index = sender.indexOfSelectedItem
+        if index < PreviewCorner.allCases.count {
+            settings.previewPlacement = .corner
+            settings.previewCorner = PreviewCorner.allCases[index]
+        } else {
+            settings.previewPlacement = .nearCapture
+        }
+        commit()
+    }
+
+    private var checkboxActions: [ObjectIdentifier: (inout Settings, Bool) -> Void] = [:]
+
+    private func checkbox(_ title: String, _ value: Bool, _ apply: @escaping (inout Settings, Bool) -> Void) -> NSButton {
+        let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(checkboxChanged(_:)))
+        button.state = value ? .on : .off
+        checkboxActions[ObjectIdentifier(button)] = apply
+        return button
+    }
+
+    @objc private func checkboxChanged(_ sender: NSButton) {
+        checkboxActions[ObjectIdentifier(sender)]?(&settings, sender.state == .on)
         commit()
     }
 

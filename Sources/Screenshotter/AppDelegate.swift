@@ -85,15 +85,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         capturing = true
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         let url = store.newCaptureURL()
-        Capturer.capture(mode, to: url, playSound: settings.playSound) { [weak self] result in
+        Capturer.capture(mode, to: url, playSound: settings.playSound, windowShadow: settings.windowShadow) { [weak self] result in
             guard let self else { return }
             self.capturing = false
             guard let result else { return }
             if thenCopyText {
-                TextRecognizer.copyText(from: result)
+                TextRecognizer.copyText(from: result, joinLines: self.settings.ocrJoinLines)
             } else {
-                self.previews.show(result)
+                self.afterCapture(result, endedAt: NSEvent.mouseLocation)
             }
+        }
+    }
+
+    /// Runs the "after capture" actions from the settings. `point` is where the selection
+    /// ended, so a free preview can open next to it.
+    private func afterCapture(_ url: URL, endedAt point: NSPoint) {
+        if settings.copyAfterCapture { previews.copyToPasteboard(url) }
+        if settings.saveAfterCapture {
+            do {
+                try previews.saveCopy(url)
+            } catch {
+                Toast.show("Could not save: \(error.localizedDescription)")
+            }
+        }
+        if settings.openEditorAfterCapture {
+            previews.edit(url)
+        } else if settings.showPreview {
+            previews.show(url, near: point)
+        } else if settings.copyAfterCapture {
+            Toast.show("Copied")
         }
     }
 
@@ -140,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func apply(_ new: Settings) {
         let hotkeysChanged = new.areaHotkey != settings.areaHotkey || new.windowHotkey != settings.windowHotkey
             || new.textHotkey != settings.textHotkey
-        let cornerChanged = new.previewCorner != settings.previewCorner
+        let cornerChanged = new.previewCorner != settings.previewCorner || new.previewPlacement != settings.previewPlacement
         settings = new
         settingsStore.save(new)
         if hotkeysChanged { registerHotkeys() }

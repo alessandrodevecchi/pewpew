@@ -18,10 +18,12 @@ enum Capturer {
         _ mode: CaptureMode,
         to url: URL,
         playSound: Bool,
+        windowShadow: Bool = true,
         completion: @escaping @MainActor (URL?) -> Void
     ) {
         var args = ["-i"]
         if mode == .window { args.append("-W") }
+        if !windowShadow { args.append("-o") }
         if !playSound { args.append("-x") }
         args.append(url.path)
 
