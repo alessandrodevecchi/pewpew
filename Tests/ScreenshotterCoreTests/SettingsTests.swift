@@ -66,6 +66,16 @@ import Testing
         #expect(AppTheme.allCases.count == 5)
     }
 
+    @Test func pinScreenEffectIsOffWhenMissingAndRoundTrips() throws {
+        #expect(!Settings.default.pinScreenEffect)
+        let older = try JSONDecoder().decode(Settings.self, from: Data(#"{"theme": "tracer", "sendAnimation": false}"#.utf8))
+        #expect(!older.pinScreenEffect)
+        var settings = Settings.default
+        settings.pinScreenEffect = true
+        let data = try JSONEncoder().encode(settings)
+        #expect(try JSONDecoder().decode(Settings.self, from: data).pinScreenEffect)
+    }
+
     @Test func clearedShortcutStaysClearedAfterReload() throws {
         let suite = "screenshotter.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -6,6 +6,9 @@ import ScreenshotterCore
 extension DebugSnapshot {
     static func snapshotObjects(dir: URL, sample: URL) {
         guard let image = NSImage(contentsOf: sample) else { return }
+        // Snapshots do not depend on what the user has stored.
+        PinWindow.settings = { .default }
+        PinWindow.storeScreenEffect = { _ in }
         for theme in AppTheme.allCases {
             Theme.current = theme
             NSApp.appearance = NSAppearance(named: .aqua)
@@ -41,6 +44,21 @@ extension DebugSnapshot {
         pin.setContentSize(NSSize(width: 360 + inset.left + inset.right, height: imageHeight + inset.top + inset.bottom))
         write(view: pin.contentView, to: dir.appendingPathComponent("theme-\(name)-pin.png"))
 
+        // Pin states: the hover close badge on a dark and on a light capture, the screen
+        // effect switched on, and the smallest pin (all controls must still fit).
+        let frame = theme.palette.pinFrame
+        for (tone, picture) in [("dark", plainCapture(dark: true)), ("light", plainCapture(dark: false))] {
+            let hover = PinWindow(fileURL: sample, image: picture, number: 3)
+            hover.showHoverControlsForSnapshot()
+            write(view: hover.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-hover-\(tone).png"))
+        }
+        if frame == .crt || frame == .handheld {
+            pin.screenEffect = true
+            write(view: pin.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-effect.png"))
+            let small = PinWindow(fileURL: sample, image: NSImage(size: NSSize(width: 60, height: 40)), number: 12)
+            write(view: small.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-min.png"))
+        }
+
         // Preview with its hover controls, with and without room for the big send button.
         PreviewContentView.alwaysShowsSend = true
         let preview = PreviewPanel(fileURL: sample, image: image)
@@ -65,6 +83,20 @@ extension DebugSnapshot {
             scene.apply(time)
             write(scene: scene, size: size, source: source, target: target, theme: theme,
                   to: dir.appendingPathComponent("theme-\(name)-send-\(index + 1).png"))
+        }
+    }
+
+    /// A stand-in capture of one tone with a few lines of "text", to judge what sits on it.
+    private static func plainCapture(dark: Bool) -> NSImage {
+        let size = NSSize(width: 360, height: 220)
+        return NSImage(size: size, flipped: false) { rect in
+            (dark ? NSColor(hex: 0x0b0b10) : NSColor(hex: 0xfbfbfd)).setFill()
+            rect.fill()
+            (dark ? NSColor(white: 1, alpha: 0.5) : NSColor(white: 0, alpha: 0.5)).setFill()
+            for (row, width) in [CGFloat(250), 300, 180, 280, 220, 120].enumerated() {
+                NSRect(x: 24, y: size.height - 40 - CGFloat(row) * 26, width: width, height: 8).fill()
+            }
+            return true
         }
     }
 
