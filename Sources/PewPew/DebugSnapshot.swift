@@ -41,9 +41,12 @@ enum DebugSnapshot {
     }
 
     private static func write(_ window: NSWindow?, to url: URL) {
-        guard let window, let view = window.contentView else { return }
+        guard let window, let content = window.contentView else { return }
         window.layoutIfNeeded()
-        view.layoutSubtreeIfNeeded()
+        content.layoutSubtreeIfNeeded()
+        // The frame view, where there is one, brings the window background: the content alone
+        // is transparent, and a dark window came out white on white.
+        let view = window.styleMask.contains(.titled) ? (content.superview ?? content) : content
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
