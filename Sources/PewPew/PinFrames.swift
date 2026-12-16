@@ -672,7 +672,7 @@ final class PinFrameView: NSView {
         ctx.strokePath()
         ctx.restoreGState()
 
-        // The glyph, in ink on the face: a cross, two sheets, a bolt.
+        // The glyph, in ink on the face: a cross, two sheets, a paper plane.
         let c = CGPoint(x: face.midX, y: face.midY)
         ctx.saveGState()
         ctx.setFillColor(Ink.pewInk.cgColor)
@@ -696,13 +696,14 @@ final class PinFrameView: NSView {
             ctx.setFillColor(Ink.pewInk.cgColor)
             ctx.fillPath()
         case .send:
-            let bolt: [(CGFloat, CGFloat)] = [(2.2, 7.6), (-5, -1.2), (-0.6, -1.2), (-2.2, -7.6), (5, 1.2), (0.6, 1.2)]
-            ctx.move(to: CGPoint(x: c.x + bolt[0].0, y: c.y + bolt[0].1))
-            for p in bolt.dropFirst() { ctx.addLine(to: CGPoint(x: c.x + p.0, y: c.y + p.1)) }
-            ctx.closePath()
-            ctx.setLineJoin(.round)
-            ctx.setLineWidth(1)
-            ctx.drawPath(using: .fillStroke)
+            // The same paper plane as the send button of the previews and the editor.
+            let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .bold)
+            if let plane = NSImage(systemSymbolName: "paperplane", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)?.chromeTinted(Ink.pewInk) {
+                let size = plane.size
+                plane.draw(in: NSRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height),
+                           from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
         }
         ctx.restoreGState()
     }
