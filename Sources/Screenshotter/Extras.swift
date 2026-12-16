@@ -239,6 +239,19 @@ final class PinWindow: NSPanel {
     private let fileURL: URL
     /// Shown by frames that label their pin, such as "PIN 03".
     let number: Int
+    private var frameView: PinFrameView?
+    private weak var closeBadge: NSButton?
+
+    /// Current settings. The app delegate points this at its own copy.
+    static var settings: () -> Settings = { SettingsStore().load() }
+    /// Remembers the screen effect switched on a pin. The app delegate replaces it to keep
+    /// its own copy of the settings in step.
+    static var storeScreenEffect: (Bool) -> Void = { on in
+        let store = SettingsStore()
+        var settings = store.load()
+        settings.pinScreenEffect = on
+        store.save(settings)
+    }
 
     static func pin(_ url: URL) {
         guard let image = NSImage(contentsOf: url) else { return }
@@ -286,20 +299,31 @@ final class PinWindow: NSPanel {
         let frameView = PinFrameView(frame: NSRect(origin: .zero, size: size), style: style, imageView: view, number: self.number)
         frameView.onClose = { [weak self] in self?.closePin() }
         frameView.onCopy = { [weak self] in self?.copyImage() }
+        frameView.onSend = { [weak self] in self?.sendToHerdr() }
+        frameView.onToggleEffect = { [weak self] in
+            guard let self else { return }
+            let on = !self.screenEffect
+            PinWindow.storeScreenEffect(on)
+            // One switch for every pin on screen.
+            for pin in PinWindow.open where pin !== self { pin.screenEffect = on }
+            self.screenEffect = on
+        }
+        frameView.screenEffect = PinWindow.settings().pinScreenEffect
+        self.frameView = frameView
         frameView.onNudge = { [weak self] dx, dy in
             guard let self else { return }
             self.setFrameOrigin(NSPoint(x: self.frame.minX + dx, y: self.frame.minY + dy))
         }
         frameView.menuProvider = { [weak self] in self?.menu() ?? NSMenu() }
         // The frame view has sized the image view by now.
-        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!, target: self, action: #selector(closeTapped))
-        close.styleAsHoverControl()
+        let close = PinCloseBadge(target: self, action: #selector(closeTapped))
         close.toolTip = "Close (Esc)"
-        close.frame = NSRect(x: 8, y: view.bounds.height - 30, width: 22, height: 22)
+        close.frame.origin = NSPoint(x: 5, y: view.bounds.height - PinCloseBadge.side - 5)
         close.autoresizingMask = [.maxXMargin, .minYMargin]
         close.isHidden = true
         view.addSubview(close)
         view.closeButton = close
+        closeBadge = close
         contentView = frameView
         center()
     }
@@ -314,6 +338,15 @@ final class PinWindow: NSPanel {
         alphaValue = min(1, max(0.2, alphaValue + event.scrollingDeltaY * 0.01))
     }
 
+    /// Scanlines or pixel grid over the image, in the frames that have one.
+    var screenEffect: Bool {
+        get { frameView?.screenEffect ?? false }
+        set { frameView?.screenEffect = newValue }
+    }
+
+    /// Shows the close badge without a pointer over the pin, for snapshots.
+    func showHoverControlsForSnapshot() { closeBadge?.isHidden = false }
+
     func closePin() {
         orderOut(nil)
         PinWindow.open.removeAll { $0 === self }
@@ -321,6 +354,7 @@ final class PinWindow: NSPanel {
 
     func menu() -> NSMenu {
         let menu = NSMenu()
+        let style = frameView?.style ?? .plain
         for (title, value) in [("Opacity 100%", 1.0), ("Opacity 75%", 0.75), ("Opacity 50%", 0.5)] {
             let item = menu.addItem(withTitle: title, action: #selector(setOpacity(_:)), keyEquivalent: "")
             item.target = self
@@ -328,7 +362,14 @@ final class PinWindow: NSPanel {
             item.state = abs(alphaValue - value) < 0.01 ? .on : .off
         }
         menu.addItem(.separator())
+        if style == .crt || style == .handheld {
+            let effect = menu.addItem(withTitle: style == .crt ? "Scanlines" : "Pixel Grid", action: #selector(toggleEffectFromMenu), keyEquivalent: "")
+            effect.target = self
+            effect.state = screenEffect ? .on : .off
+            menu.addItem(.separator())
+        }
         menu.addItem(withTitle: "Copy", action: #selector(copyImage), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Send to Herdr", action: #selector(sendToHerdr), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Close", action: #selector(closeTapped), keyEquivalent: "").target = self
         return menu
     }
@@ -342,6 +383,24 @@ final class PinWindow: NSPanel {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([image, fileURL as NSURL])
         Toast.show("Copied")
+    }
+
+    @objc private func toggleEffectFromMenu() { frameView?.onToggleEffect?() }
+
+    /// Drops the capture into the focused Herdr agent, as the preview's send button does.
+    /// The pin stays open.
+    @objc private func sendToHerdr() {
+        if PinWindow.settings().sendAnimation {
+            let source = frameView.map { convertToScreen($0.imageView.frame) } ?? frame
+            SendEffect.play(from: source)
+        }
+        HerdrSender.send(fileURL, to: nil) { error in
+            guard let error else { return Toast.show("Sent to Herdr") }
+            let alert = NSAlert()
+            alert.messageText = "Could not send to Herdr"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
     }
 
     @objc private func closeTapped() { closePin() }

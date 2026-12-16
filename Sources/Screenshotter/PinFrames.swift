@@ -5,8 +5,8 @@ import ScreenshotterCore
 /// (Quiver), a glass card (Nock), a CRT terminal (Tracer) or a retro handheld (PewPew).
 ///
 /// The frame has a fixed thickness in points; the image fills what is left and keeps its
-/// proportions. Parts of some frames act as controls: the pushpin, the CRT knobs, the
-/// handheld's D-pad and buttons.
+/// proportions. Parts of some frames act as controls: the pushpin, the CRT's knobs and
+/// lamp, the handheld's D-pad, pill and buttons.
 @MainActor
 final class PinFrameView: NSView {
     let style: ThemePalette.PinFrame
@@ -16,6 +16,9 @@ final class PinFrameView: NSView {
 
     var onClose: (() -> Void)?
     var onCopy: (() -> Void)?
+    var onSend: (() -> Void)?
+    /// Asks to turn the screen effect on or off: the CRT's lamp, the handheld's left pill.
+    var onToggleEffect: (() -> Void)?
     /// Moves the pin by a few points: the handheld's D-pad.
     var onNudge: ((CGFloat, CGFloat) -> Void)?
     var menuProvider: (() -> NSMenu)?
@@ -23,9 +26,33 @@ final class PinFrameView: NSView {
     private var overlay: PinOverlayView?
     private var glass: NSVisualEffectView?
     private var hotspots: [Spot: PinHotspot] = [:]
-    fileprivate var pressed: Spot? { didSet { needsDisplay = true; overlay?.needsDisplay = true } }
+    /// Only the pressed control is redrawn: a full pass over the wooden board is slow.
+    fileprivate var pressed: Spot? {
+        didSet {
+            guard oldValue != pressed else { return }
+            for spot in [oldValue, pressed].compactMap({ $0 }) { invalidate(spot) }
+        }
+    }
 
-    fileprivate enum Spot: Hashable { case pushpin, knobCopy, knobClose, up, down, left, right, buttonCopy, buttonClose }
+    /// Scanlines and vignette on the CRT, the pixel grid on the handheld. Off by default:
+    /// the effect gets in the way of reading the capture.
+    var screenEffect = false {
+        didSet {
+            guard oldValue != screenEffect, style == .crt || style == .handheld else { return }
+            overlay?.needsDisplay = true
+            invalidate(.effect)
+        }
+    }
+
+    fileprivate enum Spot: Hashable {
+        case pushpin, knobSend, knobCopy, knobClose, up, down, left, right, buttonClose, buttonCopy, buttonSend, effect
+    }
+
+    /// The pushpin lives in the overlay, every other control in the frame.
+    private func invalidate(_ spot: Spot) {
+        let area = rect(of: spot).insetBy(dx: -8, dy: -8)
+        if spot == .pushpin { overlay?.setNeedsDisplay(area) } else { setNeedsDisplay(area) }
+    }
 
     /// Space the frame takes around the image, including the room for its drawn shadow.
     static func insets(for style: ThemePalette.PinFrame) -> NSEdgeInsets {
@@ -45,7 +72,7 @@ final class PinFrameView: NSView {
         case .metalBoard: return NSSize(width: 120, height: 70)
         case .glass: return NSSize(width: 110, height: 50)
         case .crt: return NSSize(width: 170, height: 80)
-        case .handheld: return NSSize(width: 176, height: 90)
+        case .handheld: return NSSize(width: 196, height: 90)
         }
     }
 
@@ -101,9 +128,10 @@ final class PinFrameView: NSView {
         let spots: [(Spot, String)]
         switch style {
         case .metalBoard: spots = [(.pushpin, "Pull the pin out to unpin")]
-        case .crt: spots = [(.knobCopy, "Copy"), (.knobClose, "Close (Esc)")]
+        case .crt: spots = [(.effect, "Scanlines on or off"), (.knobSend, "Send to Herdr"), (.knobCopy, "Copy"), (.knobClose, "Close (Esc)")]
         case .handheld: spots = [(.up, "Nudge up"), (.down, "Nudge down"), (.left, "Nudge left"), (.right, "Nudge right"),
-                                 (.buttonCopy, "Copy"), (.buttonClose, "Close (Esc)")]
+                                 (.effect, "Pixel grid on or off"),
+                                 (.buttonClose, "Close (Esc)"), (.buttonCopy, "Copy"), (.buttonSend, "Send to Herdr")]
         case .plain, .glass: spots = []
         }
         for (spot, tip) in spots {
@@ -136,6 +164,8 @@ final class PinFrameView: NSView {
         switch spot {
         case .pushpin, .knobClose, .buttonClose: onClose?()
         case .knobCopy, .buttonCopy: onCopy?()
+        case .knobSend, .buttonSend: onSend?()
+        case .effect: onToggleEffect?()
         case .up: onNudge?(0, 1)
         case .down: onNudge?(0, -1)
         case .left: onNudge?(-1, 0)
@@ -167,9 +197,13 @@ final class PinFrameView: NSView {
     // Tracer
     private var crtBody: NSRect { NSRect(x: 14, y: 20, width: bounds.width - 28, height: bounds.height - 30) }
     fileprivate var crtScreen: NSRect { imageArea.insetBy(dx: -10, dy: -10) }
-    private var crtRowY: CGFloat { crtBody.minY + 26 }
+    private var crtRowY: CGFloat { crtBody.minY + 31 }
+    /// Baseline area of the small markings under the lamp and the knobs.
+    private var crtMarkY: CGFloat { crtBody.minY + 13 }
+    private var crtLamp: NSPoint { NSPoint(x: crtBody.minX + 27, y: crtRowY) }
+    /// Knobs from the left: send, copy, close.
     private func crtKnob(_ index: Int) -> NSRect {
-        NSRect(x: crtBody.maxX - 18 - 16 - CGFloat(1 - index) * 22, y: crtRowY - 8, width: 16, height: 16)
+        NSRect(x: crtBody.maxX - 24 - 16 - CGFloat(2 - index) * 33, y: crtRowY - 8, width: 16, height: 16)
     }
 
     // PewPew
@@ -180,10 +214,17 @@ final class PinFrameView: NSView {
     }
     private var handRowY: CGFloat { handBody.minY + 49 }
     private var dpadCenter: NSPoint { NSPoint(x: handBody.minX + 53, y: handRowY) }
+    private static let handTilt: CGFloat = .pi / 9
+    /// Buttons on a rising diagonal, from the left: close, copy, send.
     private func handButton(_ index: Int) -> NSPoint {
-        let c = NSPoint(x: handBody.maxX - 59, y: handRowY)
-        let k: CGFloat = index == 0 ? -19 : 19
-        return NSPoint(x: c.x + k * cos(.pi / 9), y: c.y + k * sin(.pi / 9))
+        let c = NSPoint(x: handBody.maxX - 70, y: handRowY + 4)
+        let k = CGFloat(index - 1) * 32
+        return NSPoint(x: c.x + k * cos(Self.handTilt), y: c.y + k * sin(Self.handTilt))
+    }
+    /// The two pills between the D-pad and the buttons; the left one switches the pixel grid.
+    private func handPill(_ index: Int) -> NSPoint {
+        let mid = (dpadCenter.x + 34 + handButton(0).x - 22) / 2
+        return NSPoint(x: mid + (index == 0 ? -17 : 17), y: handRowY - 10)
     }
 
     private func rect(of spot: Spot) -> NSRect {
@@ -191,17 +232,19 @@ final class PinFrameView: NSView {
         case .pushpin:
             let t = pushpinTip
             return NSRect(x: t.x - 13, y: t.y + 8, width: 26, height: 30)
-        case .knobCopy: return crtKnob(0).insetBy(dx: -3, dy: -3)
-        case .knobClose: return crtKnob(1).insetBy(dx: -3, dy: -3)
+        case .knobSend: return crtKnob(0).insetBy(dx: -4, dy: -4)
+        case .knobCopy: return crtKnob(1).insetBy(dx: -4, dy: -4)
+        case .knobClose: return crtKnob(2).insetBy(dx: -4, dy: -4)
+        case .effect:
+            if style == .crt { return NSRect(x: crtLamp.x - 12, y: crtMarkY - 7, width: 24, height: crtRowY + 11 - (crtMarkY - 7)) }
+            let p = handPill(0)
+            return NSRect(x: p.x - 16, y: p.y - 10, width: 32, height: 36)
         case .up: return NSRect(x: dpadCenter.x - 8, y: dpadCenter.y + 8, width: 16, height: 16)
         case .down: return NSRect(x: dpadCenter.x - 8, y: dpadCenter.y - 24, width: 16, height: 16)
         case .left: return NSRect(x: dpadCenter.x - 24, y: dpadCenter.y - 8, width: 16, height: 16)
         case .right: return NSRect(x: dpadCenter.x + 8, y: dpadCenter.y - 8, width: 16, height: 16)
-        case .buttonCopy:
-            let c = handButton(0)
-            return NSRect(x: c.x - 15, y: c.y - 17, width: 30, height: 32)
-        case .buttonClose:
-            let c = handButton(1)
+        case .buttonClose, .buttonCopy, .buttonSend:
+            let c = handButton(spot == .buttonClose ? 0 : spot == .buttonCopy ? 1 : 2)
             return NSRect(x: c.x - 15, y: c.y - 17, width: 30, height: 32)
         }
     }
@@ -355,25 +398,44 @@ final class PinFrameView: NSView {
         ctx.setStrokeColor(NSColor(hex: 0x2f473d).cgColor)
         ctx.strokePath()
 
-        // Lower bezel: LED, label, two knobs.
+        // Lower bezel: the scanline lamp, the label, three marked knobs.
         let y = crtRowY
-        let led = CGRect(x: body.minX + 20, y: y - 4, width: 8, height: 8)
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 8, color: Ink.phosphor.cgColor)
-        ctx.setFillColor(Ink.phosphor.cgColor)
-        ctx.fillEllipse(in: led)
-        ctx.restoreGState()
-        ctx.setFillColor(NSColor(white: 1, alpha: 0.7).cgColor)
-        ctx.fillEllipse(in: CGRect(x: led.minX + 1.6, y: led.minY + 4, width: 2.6, height: 2.2))
+        let lamp = crtLamp
+        let socket = CGRect(x: lamp.x - 8, y: lamp.y - 8, width: 16, height: 16)
+        let lampDown = pressed == .effect
+        // A push-button lamp in a dark socket: lit while the scanlines are on.
+        ctx.setFillColor(Ink.tracerBlack.cgColor)
+        ctx.fillEllipse(in: socket)
+        ctx.setStrokeColor(NSColor(hex: 0x4f7565).cgColor)
+        ctx.setLineWidth(1)
+        ctx.strokeEllipse(in: socket.insetBy(dx: 0.5, dy: 0.5))
+        let led = socket.insetBy(dx: lampDown ? 4.5 : 4, dy: lampDown ? 4.5 : 4)
+        if screenEffect {
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: 8, color: Ink.phosphor.cgColor)
+            ctx.setFillColor(Ink.phosphor.cgColor)
+            ctx.fillEllipse(in: led)
+            ctx.restoreGState()
+            ctx.setFillColor(NSColor(white: 1, alpha: 0.7).cgColor)
+            ctx.fillEllipse(in: CGRect(x: led.minX + 1.6, y: led.minY + 4, width: 2.6, height: 2.2))
+        } else {
+            ctx.setFillColor(NSColor(hex: 0x1f5a41).cgColor)
+            ctx.fillEllipse(in: led)
+            ctx.setFillColor(Ink.phosphorSoft.withAlphaComponent(0.35).cgColor)
+            ctx.fillEllipse(in: CGRect(x: led.minX + 1.6, y: led.minY + 4, width: 2.6, height: 2.2))
+        }
+        Self.drawScreenIcon(ctx, center: CGPoint(x: lamp.x, y: crtMarkY), grid: false,
+                            color: screenEffect ? Ink.phosphor : Ink.phosphorSoft, fill: screenEffect ? Ink.phosphor.withAlphaComponent(0.25) : nil)
 
         let label = NSAttributedString(string: String(format: "PIN %02d · ON TOP", number), attributes: [
             .font: ThemeArt.monoFont(size: 12, weight: .medium), .foregroundColor: Ink.phosphorSoft, .kern: 0.6,
         ])
-        let room = crtKnob(0).minX - 12 - (led.maxX + 8)
+        let room = crtKnob(0).minX - 14 - (socket.maxX + 9)
         let text = label.size().width <= room ? label : NSAttributedString(string: String(format: "PIN %02d", number), attributes: label.attributes(at: 0, effectiveRange: nil))
-        text.draw(at: NSPoint(x: led.maxX + 8, y: y - text.size().height / 2))
+        if text.size().width <= room { text.draw(at: NSPoint(x: socket.maxX + 9, y: y - text.size().height / 2)) }
 
-        for (index, spot) in [Spot.knobCopy, .knobClose].enumerated() {
+        let knobs: [(Spot, String, CGFloat)] = [(.knobSend, "SEND", 1.57), (.knobCopy, "COPY", 2.3), (.knobClose, "CLOSE", 0.8)]
+        for (index, (spot, name, angle)) in knobs.enumerated() {
             let r = crtKnob(index)
             let down = pressed == spot
             ctx.saveGState()
@@ -385,14 +447,44 @@ final class PinFrameView: NSView {
             ctx.setLineWidth(1)
             ctx.strokeEllipse(in: r.insetBy(dx: 0.5, dy: 0.5))
             // Pointer mark, turned differently on each knob.
-            let angle: CGFloat = index == 0 ? 2.2 : 0.9
             ctx.move(to: CGPoint(x: r.midX + cos(angle) * 2, y: r.midY + sin(angle) * 2))
             ctx.addLine(to: CGPoint(x: r.midX + cos(angle) * 6, y: r.midY + sin(angle) * 6))
             ctx.setLineCap(.round)
             ctx.setLineWidth(1.4)
             ctx.setStrokeColor(Ink.phosphorSoft.withAlphaComponent(down ? 1 : 0.75).cgColor)
             ctx.strokePath()
+            // What the knob does, printed on the bezel under it.
+            let mark = NSAttributedString(string: name, attributes: [
+                .font: ThemeArt.monoFont(size: 8, weight: .bold), .foregroundColor: down ? Ink.phosphor : Ink.phosphorSoft, .kern: 0.5,
+            ])
+            let m = mark.size()
+            mark.draw(at: NSPoint(x: r.midX - (m.width - 0.5) / 2, y: crtMarkY - m.height / 2))
         }
+    }
+
+    /// A tiny screen with scanlines or a pixel grid: the mark of the screen-effect switch.
+    private static func drawScreenIcon(_ ctx: CGContext, center c: CGPoint, grid: Bool, color: NSColor, fill: NSColor?) {
+        let r = CGRect(x: c.x - 6.5, y: c.y - 4.5, width: 13, height: 9)
+        ctx.saveGState()
+        if let fill {
+            ctx.addPath(ThemeArt.roundedPath(r, radius: 2))
+            ctx.setFillColor(fill.cgColor)
+            ctx.fillPath()
+        }
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineCap(.butt)
+        ctx.addPath(ThemeArt.roundedPath(r.insetBy(dx: 0.6, dy: 0.6), radius: 1.8))
+        ctx.setLineWidth(1.2)
+        ctx.strokePath()
+        ctx.setLineWidth(1)
+        if grid {
+            for dx in [CGFloat(-2.2), 2.2] { ctx.move(to: CGPoint(x: c.x + dx, y: r.minY + 1)); ctx.addLine(to: CGPoint(x: c.x + dx, y: r.maxY - 1)) }
+            for dy in [CGFloat(0)] { ctx.move(to: CGPoint(x: r.minX + 1, y: c.y + dy)); ctx.addLine(to: CGPoint(x: r.maxX - 1, y: c.y + dy)) }
+        } else {
+            for dy in [CGFloat(-1.5), 0.5] { ctx.move(to: CGPoint(x: r.minX + 2.5, y: c.y + dy + 0.5)); ctx.addLine(to: CGPoint(x: r.maxX - 2.5, y: c.y + dy + 0.5)) }
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     private func drawHandheld(_ ctx: CGContext) {
@@ -471,28 +563,50 @@ final class PinFrameView: NSView {
         right.draw(at: NSPoint(x: screen.maxX - right.size().width, y: labelY))
 
         drawDpad(ctx)
-        // Start and select, when the shell is wide enough to need them.
-        let gapMin = dpadCenter.x + 34, gapMax = handButton(0).x - 26
-        if gapMax - gapMin > 76 {
-            let mid = (gapMin + gapMax) / 2
-            for dx in [CGFloat(-17), 17] {
-                ctx.saveGState()
-                ctx.translateBy(x: mid + dx, y: handRowY - 10)
-                ctx.rotate(by: .pi / 9)
-                let pill = CGRect(x: -12, y: -3.5, width: 24, height: 7)
-                ctx.addPath(ThemeArt.roundedPath(pill.offsetBy(dx: 0, dy: -2), radius: 3.5))
-                ctx.setFillColor(NSColor(hex: 0xc98200, alpha: 0.7).cgColor)
-                ctx.fillPath()
-                ctx.addPath(ThemeArt.roundedPath(pill, radius: 3.5))
-                ctx.setFillColor(Ink.pewInk.cgColor)
-                ctx.fillPath()
-                ctx.restoreGState()
+        // Start and select. The left pill switches the LCD's pixel grid and glows while it is on.
+        for index in 0..<2 {
+            let p = handPill(index)
+            let toggle = index == 0
+            let down = toggle && pressed == .effect
+            ctx.saveGState()
+            ctx.translateBy(x: p.x, y: p.y)
+            ctx.rotate(by: Self.handTilt)
+            let pill = CGRect(x: -12, y: -3.5, width: 24, height: 7)
+            ctx.addPath(ThemeArt.roundedPath(pill.offsetBy(dx: 0, dy: -2), radius: 3.5))
+            ctx.setFillColor(NSColor(hex: 0xc98200, alpha: 0.7).cgColor)
+            ctx.fillPath()
+            let top = pill.offsetBy(dx: 0, dy: down ? -1.5 : 0)
+            ctx.addPath(ThemeArt.roundedPath(top, radius: 3.5))
+            ctx.setFillColor(Ink.pewInk.cgColor)
+            ctx.fillPath()
+            if toggle {
+                if screenEffect {
+                    ctx.addPath(ThemeArt.roundedPath(top.insetBy(dx: 2.5, dy: 2), radius: 1.5))
+                    ctx.setFillColor(Ink.pewCyan.cgColor)
+                    ctx.fillPath()
+                }
+                Self.drawScreenIcon(ctx, center: CGPoint(x: 0, y: 15), grid: true, color: Ink.pewInk, fill: screenEffect ? Ink.pewCyan : nil)
             }
+            ctx.restoreGState()
         }
-        for (index, spot) in [Spot.buttonCopy, .buttonClose].enumerated() {
-            drawRoundButton(ctx, center: handButton(index), down: pressed == spot)
+        let buttons: [(Spot, ButtonGlyph, String)] = [(.buttonClose, .close, "CLOSE"), (.buttonCopy, .copy, "COPY"), (.buttonSend, .send, "PEW!")]
+        let markFont = NSFont(descriptor: NSFont.systemFont(ofSize: 7.5, weight: .black).fontDescriptor.withDesign(.rounded) ?? NSFont.systemFont(ofSize: 7.5).fontDescriptor, size: 7.5)
+            ?? NSFont.systemFont(ofSize: 7.5, weight: .black)
+        for (index, (spot, glyph, name)) in buttons.enumerated() {
+            let c = handButton(index)
+            drawRoundButton(ctx, center: c, glyph: glyph, down: pressed == spot)
+            // The button's name, printed on the shell along the diagonal.
+            let mark = NSAttributedString(string: name, attributes: [.font: markFont, .foregroundColor: Ink.pewInk, .kern: 0.3])
+            let m = mark.size()
+            ctx.saveGState()
+            ctx.translateBy(x: c.x, y: c.y)
+            ctx.rotate(by: Self.handTilt)
+            mark.draw(at: NSPoint(x: -m.width / 2, y: -23 - m.height))
+            ctx.restoreGState()
         }
     }
+
+    private enum ButtonGlyph { case close, copy, send }
 
     private func drawDpad(_ ctx: CGContext) {
         let c = dpadCenter
@@ -534,7 +648,7 @@ final class PinFrameView: NSView {
     }
 
     /// Pink arcade button: ink outline, a hard shadow below that shrinks when pressed.
-    private func drawRoundButton(_ ctx: CGContext, center: NSPoint, down: Bool) {
+    private func drawRoundButton(_ ctx: CGContext, center: NSPoint, glyph: ButtonGlyph, down: Bool) {
         let r: CGFloat = 14
         let base = CGRect(x: center.x - r, y: center.y - r - 3, width: r * 2, height: r * 2)
         ctx.setFillColor(Ink.pewInk.cgColor)
@@ -557,6 +671,40 @@ final class PinFrameView: NSView {
         ctx.setStrokeColor(NSColor(hex: 0xffb3d9).cgColor)
         ctx.strokePath()
         ctx.restoreGState()
+
+        // The glyph, in ink on the face: a cross, two sheets, a bolt.
+        let c = CGPoint(x: face.midX, y: face.midY)
+        ctx.saveGState()
+        ctx.setFillColor(Ink.pewInk.cgColor)
+        ctx.setStrokeColor(Ink.pewInk.cgColor)
+        switch glyph {
+        case .close:
+            ctx.setLineCap(.round)
+            ctx.setLineWidth(3)
+            ctx.move(to: CGPoint(x: c.x - 4.2, y: c.y - 4.2)); ctx.addLine(to: CGPoint(x: c.x + 4.2, y: c.y + 4.2))
+            ctx.move(to: CGPoint(x: c.x - 4.2, y: c.y + 4.2)); ctx.addLine(to: CGPoint(x: c.x + 4.2, y: c.y - 4.2))
+            ctx.strokePath()
+        case .copy:
+            ctx.addPath(ThemeArt.roundedPath(CGRect(x: c.x - 5.6, y: c.y - 2.4, width: 8, height: 8), radius: 1.8))
+            ctx.setLineWidth(1.8)
+            ctx.strokePath()
+            let front = CGRect(x: c.x - 2.6, y: c.y - 6.4, width: 9, height: 9)
+            ctx.addPath(ThemeArt.roundedPath(front.insetBy(dx: -1.2, dy: -1.2), radius: 3))
+            ctx.setFillColor(Ink.pewPink.cgColor)
+            ctx.fillPath()
+            ctx.addPath(ThemeArt.roundedPath(front, radius: 2))
+            ctx.setFillColor(Ink.pewInk.cgColor)
+            ctx.fillPath()
+        case .send:
+            let bolt: [(CGFloat, CGFloat)] = [(2.2, 7.6), (-5, -1.2), (-0.6, -1.2), (-2.2, -7.6), (5, 1.2), (0.6, 1.2)]
+            ctx.move(to: CGPoint(x: c.x + bolt[0].0, y: c.y + bolt[0].1))
+            for p in bolt.dropFirst() { ctx.addLine(to: CGPoint(x: c.x + p.0, y: c.y + p.1)) }
+            ctx.closePath()
+            ctx.setLineJoin(.round)
+            ctx.setLineWidth(1)
+            ctx.drawPath(using: .fillStroke)
+        }
+        ctx.restoreGState()
     }
 
     // MARK: Drawing over the image
@@ -567,6 +715,7 @@ final class PinFrameView: NSView {
         case .metalBoard:
             ThemeArt.drawPushpin(ctx, tip: pushpinTip, pressed: pressed == .pushpin)
         case .crt:
+            guard screenEffect else { break }
             let glassRect = crtScreen.insetBy(dx: 3, dy: 3)
             ctx.saveGState()
             ctx.addPath(ThemeArt.roundedPath(glassRect, radius: 19))
@@ -592,6 +741,7 @@ final class PinFrameView: NSView {
                                     to: CGPoint(x: glassRect.minX + glassRect.width * 0.28, y: glassRect.maxY - glassRect.height * 0.5))
             ctx.restoreGState()
         case .handheld:
+            guard screenEffect else { break }
             // The LCD's pixel grid.
             let area = imageArea
             ctx.saveGState()
@@ -665,5 +815,69 @@ final class PinHotspot: NSView {
     override func mouseUp(with event: NSEvent) {
         onPress?(false)
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+}
+
+/// The close button that appears over the pinned image on hover: a filled badge with a
+/// contrasting ring and a shadow, so that it reads on light and on dark captures alike.
+@MainActor
+final class PinCloseBadge: NSButton {
+    static let side: CGFloat = 28
+    private let theme = Theme.current
+
+    init(target: AnyObject?, action: Selector) {
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        self.target = target
+        self.action = action
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryChange)
+        setAccessibilityLabel("Close")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let down = isHighlighted
+        let fill: NSColor, ring: NSColor, mark: NSColor
+        switch theme {
+        case .system, .nock: (fill, ring, mark) = (NSColor(white: 0.08, alpha: 0.86), NSColor(white: 1, alpha: 0.96), .white)
+        case .quiver: (fill, ring, mark) = (Ink.leatherDark, Ink.cream, Ink.cream)
+        case .tracer: (fill, ring, mark) = (Ink.tracerBlack, Ink.phosphor, Ink.phosphorWhite)
+        case .pewpew: (fill, ring, mark) = (Ink.pewPink, Ink.pewInk, Ink.pewInk)
+        }
+        let disc = CGRect(x: bounds.midX - 10, y: bounds.midY - 10 + 1, width: 20, height: 20)
+        // A dark halo for light captures, the light ring for dark ones.
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 3, color: NSColor(white: 0, alpha: 0.6).cgColor)
+        ctx.setFillColor((theme == .pewpew ? NSColor.white : ring).cgColor)
+        ctx.fillEllipse(in: theme == .pewpew ? disc.insetBy(dx: -1.5, dy: -1.5) : disc)
+        ctx.restoreGState()
+        if theme == .pewpew {
+            // White outside the ink outline: the ink alone would vanish on a dark capture.
+            ctx.setFillColor(ring.cgColor)
+            ctx.fillEllipse(in: disc)
+            ctx.setFillColor((down ? NSColor(hex: 0xc81f73) : fill).cgColor)
+            ctx.fillEllipse(in: disc.insetBy(dx: 2, dy: 2))
+        } else {
+            ctx.setFillColor(fill.cgColor)
+            ctx.fillEllipse(in: disc.insetBy(dx: 1.5, dy: 1.5))
+            if down {
+                ctx.setFillColor(ring.withAlphaComponent(0.25).cgColor)
+                ctx.fillEllipse(in: disc.insetBy(dx: 1.5, dy: 1.5))
+            }
+        }
+        let k: CGFloat = 3.4
+        ctx.setLineCap(.round)
+        ctx.setLineWidth(theme == .pewpew ? 2.4 : 1.8)
+        ctx.setStrokeColor(mark.cgColor)
+        ctx.move(to: CGPoint(x: disc.midX - k, y: disc.midY - k)); ctx.addLine(to: CGPoint(x: disc.midX + k, y: disc.midY + k))
+        ctx.move(to: CGPoint(x: disc.midX - k, y: disc.midY + k)); ctx.addLine(to: CGPoint(x: disc.midX + k, y: disc.midY - k))
+        ctx.strokePath()
     }
 }

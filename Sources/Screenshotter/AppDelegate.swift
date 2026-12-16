@@ -23,6 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings = settingsStore.load()
         Theme.current = settings.theme
+        // Pins read and store the screen effect through the app's settings, so the
+        // Settings window cannot write back a stale value.
+        PinWindow.settings = { [unowned self] in self.settings }
+        PinWindow.storeScreenEffect = { [unowned self] on in
+            var new = self.settings
+            new.pinScreenEffect = on
+            self.apply(new)
+        }
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -189,7 +197,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openSettings() {
         if settingsWindow == nil {
             let controller = SettingsWindowController(settings: settings) { [weak self] new in
-                self?.apply(new)
+                guard let self else { return }
+                // The Settings window does not edit the pin screen effect: keep the live value.
+                var new = new
+                new.pinScreenEffect = self.settings.pinScreenEffect
+                self.apply(new)
             }
             settingsWindow = controller
             // Built again on the next open: a closed window should not keep its views around.
