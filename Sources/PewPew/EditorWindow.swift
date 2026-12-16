@@ -180,6 +180,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         actionViews += [cancel, copy, done]
         let actions = NSStackView(views: actionViews)
         actions.spacing = 8
+        // Icon buttons share the height of the text buttons, so the row lines up.
+        for view in actionViews where view === drag || view === sendButton || view === cancel || view === copy {
+            view.heightAnchor.constraint(equalTo: done.heightAnchor).isActive = true
+            if view === drag || view === sendButton {
+                view.widthAnchor.constraint(equalTo: done.heightAnchor, constant: 2).isActive = true
+            }
+        }
 
         // Toolbars sit on a card in the themes; for System the cards are invisible.
         let toolsCard = ChromeCardView(views: [tools], padding: 8)
@@ -463,9 +470,17 @@ final class DragOutView: NSView, NSDraggingSource {
         icon.autoresizingMask = [.width, .height]
         addSubview(icon)
         updateFill()
-        widthAnchor.constraint(equalToConstant: 34).isActive = true
-        heightAnchor.constraint(equalToConstant: 26).isActive = true
     }
+
+    // ChromeStyle.drawControl lays the drop shadow out in flipped coordinates, like NSButton.
+    override var isFlipped: Bool { true }
+
+    /// The same size as the editor's other icon buttons.
+    override var intrinsicContentSize: NSSize {
+        guard let style = ChromeStyle.current else { return NSSize(width: 34, height: 26) }
+        return NSSize(width: 32, height: 26 + style.controlDrop)
+    }
+    private var pressed = false { didSet { needsDisplay = true } }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -474,18 +489,31 @@ final class DragOutView: NSView, NSDraggingSource {
 
     func updateFill() {
         if let style = ChromeStyle.current {
-            let fill = hovering ? (style.control.blended(withFraction: 0.25, of: style.accent) ?? style.control) : style.control
-            layer?.backgroundColor = fill.cgColor
-            layer?.borderColor = style.controlBorder.cgColor
-            layer?.borderWidth = style.controlBorderWidth
-            layer?.cornerRadius = style.controlRadius
-            icon.contentTintColor = style.controlText
+            // Themed: drawn like the editor's other icon buttons, same height and edge.
+            layer?.backgroundColor = nil
+            layer?.borderWidth = 0
+            layer?.cornerRadius = 0
+            icon.isHidden = true
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
         } else {
+            icon.isHidden = false
+            invalidateIntrinsicContentSize()
             layer?.backgroundColor = (hovering ? NSColor.tertiaryLabelColor : NSColor.quaternaryLabelColor).cgColor
             layer?.borderWidth = 0
             layer?.cornerRadius = 8
             icon.contentTintColor = nil
         }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let style = ChromeStyle.current, let symbol = icon.image else { return }
+        let hover = hovering ? (style.control.blended(withFraction: 0.25, of: style.accent) ?? style.control) : nil
+        let face = style.drawControl(in: bounds, fill: hover, border: nil, pressed: pressed)
+        let size = symbol.size
+        symbol.chromeTinted(style.controlText).draw(
+            in: NSRect(x: (face.midX - size.width / 2).rounded(), y: (face.midY - size.height / 2).rounded(), width: size.width, height: size.height),
+            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -494,12 +522,14 @@ final class DragOutView: NSView, NSDraggingSource {
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseDown(with event: NSEvent) { NSCursor.closedHand.set() }
+    override func mouseExited(with event: NSEvent) { hovering = false; pressed = false }
+    override func mouseDown(with event: NSEvent) { pressed = true; NSCursor.closedHand.set() }
+    override func mouseUp(with event: NSEvent) { pressed = false }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 
     override func mouseDragged(with event: NSEvent) {
+        pressed = false
         guard let url = provider(), let image = PreviewPanel.thumbnail(of: url) else { return }
         self.url = url
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)

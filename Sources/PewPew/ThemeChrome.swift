@@ -750,6 +750,12 @@ class ChromeButton: NSButton {
         NSAttributedString(string: title, attributes: [.font: style.font(fontSize, weight), .foregroundColor: color])
     }
 
+    /// Themed buttons draw over their whole frame, so the bezel's alignment insets
+    /// (a toolbar bezel has some) would only make them taller than their neighbours.
+    override var alignmentRectInsets: NSEdgeInsets {
+        ChromeStyle.current == nil ? super.alignmentRectInsets : NSEdgeInsetsZero
+    }
+
     override var intrinsicContentSize: NSSize {
         guard let style = ChromeStyle.current else { return super.intrinsicContentSize }
         switch kind {
