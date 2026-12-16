@@ -10,6 +10,7 @@ Five phases. Each ends with a check the user can see, and the next phase starts 
 - [x] **Phase 3: core implementation (v0.1).** Built; waiting for the manual check below.
 - [x] **Phase 4: send to Herdr (v0.2).** Built; waiting for the manual check below.
 - [x] **Phase 5: later features.** Annotate, beautify, OCR, pin and capture text built in a first version.
+- [x] **Phase 7: themes.** System, Quiver, Nock, Tracer and PewPew, from the name mockups; the default theme and the app name are chosen after trying them. Waiting for the manual check.
 - [x] **Phase 6: first feedback round.** Editable objects, crop, colors, line tool, drag-out from the editor, free previews, more settings. Waiting for the manual check.
 
 ## Phase 2: validation spikes
@@ -68,6 +69,8 @@ From the first manual test (2026-12-16):
 - 2026-12-15: build our own app instead of forking. Snapzy has about 311k lines of Swift and Capso about 56k, mostly features this project does not need, and both need full Xcode to build. Both confirmed the approach: no sandbox, plain file URL drag.
 - 2026-12-15: v0.1 captures with `screencapture -i` for the native selection UI; ScreenCaptureKit only if it proves too slow.
 - 2026-12-15: AppKit only, no SwiftUI: the Command Line Tools lack the SwiftUI macro plugin.
+- 2026-12-16: `v0.1.0` tagged locally before themes, as a known-good point to return to.
+- 2026-12-16: the four candidate names (Quiver, Nock, Tracer, PewPew) become themes next to System. Themes change previews, pins, toasts, the menu bar icon and the send animation; the editor and settings stay native. Fonts use system designs (serif, monospaced, rounded) so nothing is bundled.
 - 2026-12-16: pixelation samples the background and capture, not other annotations, so the editor can draw objects live without composing the whole image on every mouse move.
 - 2026-12-16: not taken from Shottr's settings for now: filename template, JPEG format, downscaling Retina captures, OCR language choice (Vision detects the language), scrolling capture.
 - 2026-12-15: rea was not used. The code signature already showed why Shottr's files are unreadable, and the drag payload can be inspected without installing anything.

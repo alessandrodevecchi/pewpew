@@ -20,10 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings = settingsStore.load()
+        Theme.current = settings.theme
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Screenshotter")
+        statusItem.button?.image = Theme.menuBarImage()
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -178,6 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let cornerChanged = new.previewCorner != settings.previewCorner || new.previewPlacement != settings.previewPlacement
         settings = new
         settingsStore.save(new)
+        if Theme.current != new.theme {
+            Theme.current = new.theme
+            statusItem.button?.image = Theme.menuBarImage()
+        }
         if hotkeysChanged { registerHotkeys() }
         if cornerChanged { previews.relayout() }
         updateSettingsStatus()

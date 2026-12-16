@@ -31,6 +31,8 @@ In the editor, objects stay editable: pick the select tool (`V`) to move, reshap
 
 Shortcuts, save folder, retention, preview position and what happens after a capture are in Settings, from the menu bar icon.
 
+Settings also has five themes: System, Quiver, Nock, Tracer and PewPew. Each changes the previews, pins, toasts, the menu bar icon and the animation played when a capture is sent to Herdr. "Try It" plays the animation.
+
 ## Build
 
 Requires macOS 15 or later and the Xcode Command Line Tools.

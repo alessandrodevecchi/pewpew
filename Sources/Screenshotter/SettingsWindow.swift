@@ -155,9 +155,21 @@ final class SettingsWindowController: NSWindowController {
         let afterRow = NSStackView(views: [showPreview, copyAfter, saveAfter, editorAfter])
         afterRow.spacing = 12
         let shadow = checkbox("Keep the window shadow in window captures", settings.windowShadow) { $0.windowShadow = $1 }
+        let themePopup = NSPopUpButton()
+        themePopup.addItems(withTitles: AppTheme.allCases.map { "\($0.title): \($0.tagline)" })
+        themePopup.selectItem(at: AppTheme.allCases.firstIndex(of: settings.theme) ?? 0)
+        themePopup.target = self
+        themePopup.action = #selector(themeChanged(_:))
+        let tryEffect = NSButton(title: "Try It", target: self, action: #selector(tryEffect(_:)))
+        tryEffect.toolTip = "Play the send animation"
+        let themeRow = NSStackView(views: [themePopup, tryEffect])
+        themeRow.spacing = 8
+        let sendAnimation = checkbox("Animate sending to Herdr", settings.sendAnimation) { $0.sendAnimation = $1 }
         let joinLines = checkbox("Join recognized lines (OCR) into one paragraph", settings.ocrJoinLines) { $0.ocrJoinLines = $1 }
 
         let grid = NSGridView(views: [
+            [NSTextField(labelWithString: "Theme:"), themeRow],
+            [NSGridCell.emptyContentView, sendAnimation],
             [NSTextField(labelWithString: "Capture area:"), area],
             [NSTextField(labelWithString: "Capture window:"), window],
             [NSTextField(labelWithString: "Capture text (OCR):"), text],
@@ -176,7 +188,7 @@ final class SettingsWindowController: NSWindowController {
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
         // Groups: shortcuts, after capture, storage, previews, other options.
-        for row in [4, 5, 7, 10] { grid.row(at: row).topPadding = 10 }
+        for row in [2, 6, 7, 9, 12] { grid.row(at: row).topPadding = 10 }
         grid.rowSpacing = 12
         grid.columnSpacing = 10
 
@@ -253,6 +265,16 @@ final class SettingsWindowController: NSWindowController {
         let row = NSStackView(views: [recorder, clear])
         row.spacing = 4
         return row
+    }
+
+    @objc private func themeChanged(_ sender: NSPopUpButton) {
+        settings.theme = AppTheme.allCases[sender.indexOfSelectedItem]
+        commit()
+    }
+
+    @objc private func tryEffect(_ sender: NSButton) {
+        guard let window = sender.window else { return }
+        SendEffect.play(from: window.convertToScreen(sender.convert(sender.bounds, to: nil)))
     }
 
     private var checkboxActions: [ObjectIdentifier: (inout Settings, Bool) -> Void] = [:]

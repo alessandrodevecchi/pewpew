@@ -56,6 +56,16 @@ import Testing
         #expect(partial.areaHotkey == Hotkey.defaultAreaCapture)
     }
 
+    @Test func themeRoundTripsAndUnknownFallsBack() throws {
+        var settings = Settings.default
+        settings.theme = .tracer
+        let data = try JSONEncoder().encode(settings)
+        #expect(try JSONDecoder().decode(Settings.self, from: data).theme == .tracer)
+        let unknown = try JSONDecoder().decode(Settings.self, from: Data(#"{"theme": "neon"}"#.utf8))
+        #expect(unknown.theme == .system)
+        #expect(AppTheme.allCases.count == 5)
+    }
+
     @Test func clearedShortcutStaysClearedAfterReload() throws {
         let suite = "screenshotter.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

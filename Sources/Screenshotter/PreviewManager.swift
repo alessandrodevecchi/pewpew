@@ -163,6 +163,10 @@ final class PreviewManager: PreviewPanelDelegate {
             Toast.show("No capture to send")
             return
         }
+        if settings().sendAnimation {
+            let m = NSEvent.mouseLocation
+            SendEffect.play(from: NSRect(x: m.x - 20, y: m.y - 20, width: 40, height: 40))
+        }
         HerdrSender.send(url, to: nil) { [weak self] error in
             if let error { self?.alert("Could not send to Herdr", error) } else { Toast.show("Sent to Herdr") }
         }
@@ -192,6 +196,7 @@ final class PreviewManager: PreviewPanelDelegate {
 
     /// `announce`: show a toast on success, for sends started away from the preview.
     private func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?, announce: Bool) {
+        if settings().sendAnimation { SendEffect.play(from: panel.frame) }
         HerdrSender.send(panel.fileURL, to: terminal) { [weak self] error in
             guard let self else { return }
             if let error {

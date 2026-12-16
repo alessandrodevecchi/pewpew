@@ -112,7 +112,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.borderWidth = 1
-        updateColors()
+        NotificationCenter.default.addObserver(self, selector: #selector(updateColors), name: .themeChanged, object: nil)
 
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
@@ -162,6 +162,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         toolTip = "Drag into any app. Double-click to annotate."
+        updateColors()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -174,9 +175,14 @@ final class PreviewContentView: NSView, NSDraggingSource {
         return button
     }
 
-    private func updateColors() {
-        layer?.borderColor = NSColor.separatorColor.cgColor
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    @objc private func updateColors() {
+        layer?.borderColor = Theme.border.cgColor
+        layer?.borderWidth = Theme.palette.borderWidth
+        layer?.backgroundColor = Theme.surface.cgColor
+        let tint: NSColor? = Theme.palette.accent == nil ? nil : Theme.accent
+        for case let button as NSButton in buttons.arrangedSubviews + tools.arrangedSubviews { button.contentTintColor = tint }
+        grip.layer?.backgroundColor = (Theme.palette.accent.map { $0.nsColor.withAlphaComponent(0.85) }
+            ?? NSColor.black.withAlphaComponent(0.45)).cgColor
     }
 
     override func viewDidChangeEffectiveAppearance() {

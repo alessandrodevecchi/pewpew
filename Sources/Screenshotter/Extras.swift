@@ -9,8 +9,8 @@ enum Toast {
     static func show(_ message: String) {
         panel?.orderOut(nil)
         let label = NSTextField(labelWithString: message)
-        label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = .labelColor
+        label.font = Theme.font(size: 14, weight: .semibold)
+        label.textColor = Theme.palette.text?.nsColor ?? .labelColor
         label.sizeToFit()
         let size = NSSize(width: label.frame.width + 32, height: label.frame.height + 18)
         let p = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -27,6 +27,13 @@ enum Toast {
         box.wantsLayer = true
         box.layer?.cornerRadius = size.height / 2
         box.layer?.masksToBounds = true
+        if let surface = Theme.palette.surface {
+            // Themed toasts are solid, with the theme's border.
+            box.state = .inactive
+            box.layer?.backgroundColor = surface.nsColor.cgColor
+            box.layer?.borderColor = Theme.border.cgColor
+            box.layer?.borderWidth = Theme.palette.borderWidth
+        }
         label.frame.origin = NSPoint(x: 16, y: 9)
         box.addSubview(label)
         p.contentView = box
@@ -109,12 +116,16 @@ final class PinWindow: NSPanel {
         window.makeKeyAndOrderFront(nil)
     }
 
-    private init(fileURL: URL, image: NSImage) {
+    init(fileURL: URL, image: NSImage) {
         self.fileURL = fileURL
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         var size = image.size
         let fit = min(1, screen.width * 0.5 / max(size.width, 1), screen.height * 0.5 / max(size.height, 1))
         size = NSSize(width: size.width * fit, height: size.height * fit)
+        let style = Theme.palette.pinFrame
+        let inset = PinFrameView.insets(for: style)
+        let imageSize = size
+        size = NSSize(width: size.width + inset.left + inset.right, height: size.height + inset.top + inset.bottom)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
         level = .floating
         isMovableByWindowBackground = true
@@ -124,26 +135,27 @@ final class PinWindow: NSPanel {
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         contentAspectRatio = size
-        let view = PinImageView(frame: NSRect(origin: .zero, size: size))
+        let view = PinImageView(frame: NSRect(origin: .zero, size: imageSize))
         view.image = image
         view.imageScaling = .scaleProportionallyUpOrDown
         view.autoresizingMask = [.width, .height]
         view.wantsLayer = true
-        view.layer?.cornerRadius = 12
+        view.layer?.cornerRadius = [.plain: 12, .glass: 12, .metalBoard: 3, .crt: 10, .handheld: 5][style] ?? 12
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
-        view.layer?.borderWidth = 1
+        view.layer?.borderWidth = style == .plain ? 1 : 0
         view.layer?.borderColor = NSColor.separatorColor.cgColor
         view.owner = self
+        let frameView = PinFrameView(frame: NSRect(origin: .zero, size: size), style: style, imageView: view)
         let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!, target: self, action: #selector(closeTapped))
         close.styleAsHoverControl()
         close.toolTip = "Close (Esc)"
-        close.frame = NSRect(x: 8, y: size.height - 30, width: 22, height: 22)
+        close.frame = NSRect(x: 8, y: imageSize.height - 30, width: 22, height: 22)
         close.autoresizingMask = [.maxXMargin, .minYMargin]
         close.isHidden = true
         view.addSubview(close)
         view.closeButton = close
-        contentView = view
+        contentView = frameView
         center()
     }
 
