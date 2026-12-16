@@ -103,14 +103,26 @@ final class PreviewManager: PreviewPanelDelegate {
 
     // MARK: Shared actions
 
-    /// Image data for apps that paste pictures (Claude Code with ⌃V, Slack, Mail), plus the
-    /// file URL for apps that paste files (Finder).
+    /// The PNG file's bytes for apps that paste pictures (Claude Code with ⌃V, Slack, Mail),
+    /// plus the file URL for apps that paste files (Finder). Writing an NSImage instead
+    /// would put a large uncompressed TIFF on the pasteboard.
     func copyToPasteboard(_ url: URL) {
         let pb = NSPasteboard.general
         pb.clearContents()
         var objects: [NSPasteboardWriting] = [url as NSURL]
-        if let image = NSImage(contentsOf: url) { objects.insert(image, at: 0) }
+        if let png = Self.pngData(url) {
+            let item = NSPasteboardItem()
+            item.setData(png, forType: .png)
+            objects.insert(item, at: 0)
+        }
         pb.writeObjects(objects)
+    }
+
+    /// The file as is when it is a PNG, else re-encoded as PNG.
+    private static func pngData(_ url: URL) -> Data? {
+        if url.pathExtension.lowercased() == "png", let data = try? Data(contentsOf: url) { return data }
+        guard let image = NSImage(contentsOf: url), let tiff = image.tiffRepresentation else { return nil }
+        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
     }
 
     /// Copies the capture to the save folder and returns the new file.
