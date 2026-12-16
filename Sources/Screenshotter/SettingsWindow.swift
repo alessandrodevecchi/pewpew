@@ -266,6 +266,10 @@ final class SettingsWindowController: NSWindowController {
             stack.spacing = 14
             stack.edgeInsets = NSEdgeInsets(top: 14, left: 22, bottom: 20, right: 22)
             rule.widthAnchor.constraint(equalTo: columns.widthAnchor).isActive = true
+            // Keep the right margin: without these the fitting width ignores the right inset
+            // and the right column touches the window edge.
+            columns.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -stack.edgeInsets.right).isActive = true
+            statusLabel.widthAnchor.constraint(lessThanOrEqualTo: columns.widthAnchor).isActive = true
         } else {
             let grid = NSGridView(views: [
                 [label("Theme"), themeRow],
