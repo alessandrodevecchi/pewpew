@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ScreenshotterCore
 
@@ -22,7 +23,7 @@ extension DebugSnapshot {
         if CommandLine.arguments.contains("--check-send") {
             for theme in AppTheme.allCases {
                 Theme.current = theme
-                SendEffect.play(from: NSRect(x: 200, y: 200, width: 200, height: 130), alpha: 0)
+                SendEffect.play(from: NSRect(x: 200, y: 200, width: 200, height: 130)).alphaValue = 0
                 RunLoop.main.run(until: Date().addingTimeInterval(1.6))
                 let run = SendEffect.lastRun
                 print("send-live \(theme.rawValue): frames=\(run?.frames ?? 0) seconds=\(String(format: "%.2f", run?.seconds ?? 0))")
@@ -61,7 +62,7 @@ extension DebugSnapshot {
         let source = CGRect(x: 36, y: 70, width: 180, height: 120)
         let target = CGRect(x: 420, y: 40, width: 190, height: 150)
         let scene = SendScene(theme: theme, size: size, source: source, to: CGPoint(x: target.midX, y: target.midY), target: target)
-        for (index, time) in scene.keyTimes.enumerated() {
+        for (index, time) in SendScene.keyTimes(for: theme.palette.sendEffect).enumerated() {
             scene.apply(time)
             write(scene: scene, size: size, source: source, target: target, theme: theme,
                   to: dir.appendingPathComponent("theme-\(name)-send-\(index + 1).png"))
@@ -113,3 +114,4 @@ extension DebugSnapshot {
         print(url.lastPathComponent)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ScreenshotterCore
 
@@ -49,3 +50,4 @@ enum DebugSnapshot {
         print("\(url.lastPathComponent) \(Int(view.bounds.width))x\(Int(view.bounds.height))")
     }
 }
+#endif

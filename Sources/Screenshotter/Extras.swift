@@ -119,11 +119,14 @@ final class ToastView: NSView {
         let textY = (rect.midY - textSize.height / 2).rounded()
         switch theme {
         case .system, .nock:
+            #if DEBUG
             // Seen only where the visual effect view does not render (snapshots).
             let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ctx.addPath(ThemeArt.roundedPath(rect, radius: rect.height / 2))
             ctx.setFillColor((dark ? NSColor(white: 0.18, alpha: 0.85) : NSColor(white: 0.96, alpha: 0.85)).cgColor)
             ctx.fillPath()
+            #endif
+            break
         case .quiver:
             let path = ThemeArt.roundedPath(rect, radius: 12)
             ctx.saveGState()

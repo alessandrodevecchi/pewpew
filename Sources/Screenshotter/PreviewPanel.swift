@@ -129,8 +129,10 @@ final class PreviewPanel: NSPanel {
 @MainActor
 final class PreviewContentView: NSView, NSDraggingSource {
     weak var panel: PreviewPanel?
+    #if DEBUG
     /// Shows the send button even without Herdr installed, for snapshots.
     static var alwaysShowsSend = false
+    #endif
 
     private let image: NSImage
     private let fileURL: URL
@@ -204,7 +206,10 @@ final class PreviewContentView: NSView, NSDraggingSource {
         let pad = PreviewStyle.current.padding
         // Short cards have no room for the big send button: it joins the bottom row.
         let compact = bounds.height < 126
-        let canSend = HerdrSender.isAvailable || Self.alwaysShowsSend
+        var canSend = HerdrSender.isAvailable
+        #if DEBUG
+        canSend = canSend || Self.alwaysShowsSend
+        #endif
 
         let close = makeButton("xmark", tip: "Close (Esc)", action: #selector(closeTapped))
         let pin = makeButton("pin", role: .pin, tip: "Pin to screen", action: #selector(pinTapped))
@@ -260,10 +265,12 @@ final class PreviewContentView: NSView, NSDraggingSource {
         hoverViews.forEach { $0.needsDisplay = true }
     }
 
+    #if DEBUG
     func showHoverControlsForSnapshot() {
         controlsVisible = true
         for v in hoverViews { v.isHidden = false; v.alphaValue = 1 }
     }
+    #endif
 
     private func setHoverControls(visible: Bool) {
         controlsVisible = visible
