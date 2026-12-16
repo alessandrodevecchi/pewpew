@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var textHotkey: GlobalHotkey!
     private var sendHotkey: GlobalHotkey!
     private var settingsWindow: SettingsWindowController?
+    private var settingsCloseObserver: NSObjectProtocol?
     private var hotkeyProblems: [String] = []
     private var cleanupTimer: Timer?
     private var capturing = false
@@ -187,14 +188,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openSettings() {
         if settingsWindow == nil {
-            settingsWindow = SettingsWindowController(settings: settings) { [weak self] new in
+            let controller = SettingsWindowController(settings: settings) { [weak self] new in
                 self?.apply(new)
+            }
+            settingsWindow = controller
+            // Built again on the next open: a closed window should not keep its views around.
+            settingsCloseObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: controller.window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.settingsWindowWillClose() }
             }
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.showWindow(nil)
         settingsWindow?.window?.makeKeyAndOrderFront(nil)
         updateSettingsStatus()
+    }
+
+    private func settingsWindowWillClose() {
+        if let settingsCloseObserver { NotificationCenter.default.removeObserver(settingsCloseObserver) }
+        settingsCloseObserver = nil
+        // Released after the close finishes, not while the window is still closing.
+        let closing = settingsWindow
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.settingsWindow === closing, closing?.window?.isVisible != true else { return }
+            self.settingsWindow = nil
+        }
     }
 
     private func apply(_ new: Settings) {

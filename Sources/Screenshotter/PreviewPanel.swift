@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import ScreenshotterCore
 
 /// Actions a preview asks its owner to perform.
@@ -83,6 +84,37 @@ final class PreviewPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
 
+    /// The capture scaled down to at most `maxPixels` on its long side, about twice the
+    /// largest card, decoded in memory only: the file stays the only full-size copy. The
+    /// image keeps the capture's size in points, so the card is laid out as for the full
+    /// image. Copy, edit and pin read the full image from the file when needed.
+    static func thumbnail(of url: URL, maxPixels: Int = 560) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              var width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              var height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width > 0, height > 0
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        // Points as NSImage counts them: pixels at 72 dpi, so a 144 dpi Retina capture is
+        // half its pixel size.
+        let dpiX = (props[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue ?? 72
+        let dpiY = (props[kCGImagePropertyDPIHeight] as? NSNumber)?.doubleValue ?? 72
+        width *= 72 / (dpiX > 0 ? dpiX : 72)
+        height *= 72 / (dpiY > 0 ? dpiY : 72)
+        // Orientations 5 to 8 turn the image a quarter.
+        if let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue, orientation >= 5 {
+            swap(&width, &height)
+        }
+        return NSImage(cgImage: thumb, size: NSSize(width: width, height: height))
+    }
+
     static func thumbSize(for size: NSSize) -> NSSize {
         guard size.width > 0, size.height > 0 else { return maxThumb }
         let scale = min(maxThumb.width / size.width, maxThumb.height / size.height, 1)
@@ -122,15 +154,18 @@ final class PreviewPanel: NSPanel {
     }
 }
 
-/// Thumbnail plus hover controls. Dragging the thumbnail drags the file.
+/// Thumbnail plus hover controls. Dragging the thumbnail drags the file. `image` is the
+/// scaled-down copy from `PreviewPanel.thumbnail(of:)`.
 ///
 /// On hover the capture dims and the controls appear as in the mockups: close, move and
 /// pin along the top, send in the middle, copy, save, annotate and OCR along the bottom.
 @MainActor
 final class PreviewContentView: NSView, NSDraggingSource {
     weak var panel: PreviewPanel?
+    #if DEBUG
     /// Shows the send button even without Herdr installed, for snapshots.
     static var alwaysShowsSend = false
+    #endif
 
     private let image: NSImage
     private let fileURL: URL
@@ -204,7 +239,10 @@ final class PreviewContentView: NSView, NSDraggingSource {
         let pad = PreviewStyle.current.padding
         // Short cards have no room for the big send button: it joins the bottom row.
         let compact = bounds.height < 126
-        let canSend = HerdrSender.isAvailable || Self.alwaysShowsSend
+        var canSend = HerdrSender.isAvailable
+        #if DEBUG
+        canSend = canSend || Self.alwaysShowsSend
+        #endif
 
         let close = makeButton("xmark", tip: "Close (Esc)", action: #selector(closeTapped))
         let pin = makeButton("pin", role: .pin, tip: "Pin to screen", action: #selector(pinTapped))
@@ -260,10 +298,12 @@ final class PreviewContentView: NSView, NSDraggingSource {
         hoverViews.forEach { $0.needsDisplay = true }
     }
 
+    #if DEBUG
     func showHoverControlsForSnapshot() {
         controlsVisible = true
         for v in hoverViews { v.isHidden = false; v.alphaValue = 1 }
     }
+    #endif
 
     private func setHoverControls(visible: Bool) {
         controlsVisible = visible
@@ -333,20 +373,18 @@ final class PreviewContentView: NSView, NSDraggingSource {
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
         if HerdrSender.isAvailable {
-            let (focused, targets) = HerdrSender.targets()
             let sendItem = menu.addItem(withTitle: "Send to Herdr", action: nil, keyEquivalent: "")
             let sub = NSMenu()
-            if targets.isEmpty {
-                sub.addItem(withTitle: "No agents open in Herdr", action: nil, keyEquivalent: "").isEnabled = false
-            }
-            for t in targets {
-                let title = t.address == focused ? "\(t.label), focused" : t.label
-                let item = sub.addItem(withTitle: title, action: #selector(sendToTarget(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = t.address
-            }
+            sub.addItem(withTitle: "Looking for agents…", action: nil, keyEquivalent: "").isEnabled = false
             sendItem.submenu = sub
             menu.addItem(.separator())
+            // Asking Herdr runs two tools that can take seconds: the menu opens at once and
+            // the agents fill in when they arrive.
+            Task { [weak self, weak sub] in
+                let (focused, targets) = await Task.detached { HerdrSender.targets() }.value
+                guard let self, let sub else { return }
+                self.fillSendMenu(sub, focused: focused, targets: targets)
+            }
         }
         menu.addItem(withTitle: "Annotate and Beautify…", action: #selector(editTapped), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Copy Text (OCR)", action: #selector(ocrTapped), keyEquivalent: "").target = self
@@ -360,6 +398,19 @@ final class PreviewContentView: NSView, NSDraggingSource {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Close", action: #selector(closeTapped), keyEquivalent: "").target = self
         NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    private func fillSendMenu(_ sub: NSMenu, focused: String?, targets: [HerdrTerminal]) {
+        sub.removeAllItems()
+        if targets.isEmpty {
+            sub.addItem(withTitle: "No agents open in Herdr", action: nil, keyEquivalent: "").isEnabled = false
+        }
+        for t in targets {
+            let title = t.address == focused ? "\(t.label), focused" : t.label
+            let item = sub.addItem(withTitle: title, action: #selector(sendToTarget(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = t.address
+        }
     }
 
     @objc private func sendTapped() { if let panel { panel.previewDelegate?.previewDidRequestSend(panel, to: nil) } }
@@ -415,7 +466,7 @@ final class MoveGripView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let dark = effectiveAppearance.isDark
         if theme == .system {
             ctx.addPath(ThemeArt.roundedPath(bounds, radius: 9))
             ctx.setFillColor(NSColor.black.withAlphaComponent(0.45).cgColor)

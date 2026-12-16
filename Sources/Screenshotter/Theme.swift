@@ -10,6 +10,19 @@ extension RGBA {
     var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
 }
 
+extension NSAppearance {
+    /// Dark Mode, including its vibrant and high-contrast variants.
+    var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+}
+
+extension NSFont {
+    /// The system font in its SF Rounded design.
+    static func rounded(ofSize size: CGFloat, weight: NSFont.Weight) -> NSFont {
+        let font = systemFont(ofSize: size, weight: weight)
+        return font.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? font
+    }
+}
+
 /// The active theme, read by previews, pins, toasts and the send animation.
 @MainActor
 enum Theme {
@@ -32,7 +45,7 @@ enum Theme {
         case .system: return base
         case .serif: design = .serif
         case .mono: design = .monospaced
-        case .rounded: return NSFont(descriptor: NSFont.systemFont(ofSize: size, weight: .heavy).fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor, size: size) ?? base
+        case .rounded: return .rounded(ofSize: size, weight: .heavy)
         }
         return NSFont(descriptor: base.fontDescriptor.withDesign(design) ?? base.fontDescriptor, size: size) ?? base
     }

@@ -309,7 +309,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     /// Transparency pattern, darker in Dark Mode.
     private static let checkerColor = NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let dark = appearance.isDark
         return checker(light: dark ? 0.30 : 0.88, dark: dark ? 0.22 : 0.72)
     }
 

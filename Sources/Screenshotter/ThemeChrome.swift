@@ -48,27 +48,39 @@ struct ChromeStyle {
 
     static var current: ChromeStyle? { style(for: Theme.current) }
 
-    static func style(for theme: AppTheme, dark: Bool? = nil) -> ChromeStyle? {
+    private static var cache: [String: ChromeStyle] = [:]
+
+    /// Built once per theme and appearance: themed views read it on every draw.
+    static func style(for theme: AppTheme) -> ChromeStyle? {
+        guard theme != .system else { return nil }
+        // Nock follows light and dark; the other themes have one look.
+        let dark = theme == .nock && NSApp.effectiveAppearance.isDark
+        let key = "\(theme.rawValue)-\(dark)"
+        if let cached = cache[key] { return cached }
+        let style = make(theme, isDark: dark)
+        cache[key] = style
+        return style
+    }
+
+    private static func make(_ theme: AppTheme, isDark: Bool) -> ChromeStyle? {
         switch theme {
         case .system:
             return nil
         case .quiver:
-            let leather = NSColor(hex: 0x6b3f22)
             return ChromeStyle(
                 theme: theme, isDark: false,
                 backdrop: [NSColor(hex: 0xf6efe4), NSColor(hex: 0xecdfcd)], backdropDiagonal: false, grid: nil,
-                card: NSColor(hex: 0xfffaf2), cardBorder: NSColor(hex: 0xdcc8ac), cardBorderWidth: 1, cardRadius: 12,
+                card: Ink.cream, cardBorder: NSColor(hex: 0xdcc8ac), cardBorderWidth: 1, cardRadius: 12,
                 menuShadow: .soft(NSColor(hex: 0x4a2a14, alpha: 0.28)),
-                text: NSColor(hex: 0x2a1c12), secondary: NSColor(hex: 0x6a5646), heading: NSColor(hex: 0x7a4a26),
+                text: Ink.quiverText, secondary: NSColor(hex: 0x6a5646), heading: NSColor(hex: 0x7a4a26),
                 headingUppercase: true, headingKern: 1.4,
-                accent: leather, onAccent: NSColor(hex: 0xfff7ea),
+                accent: Ink.leather, onAccent: Ink.creamText,
                 separator: NSColor(hex: 0xe6d6bf), separatorWidth: 1,
-                control: .white, controlBorder: NSColor(hex: 0xcdb593), controlBorderWidth: 1, controlRadius: 7,
-                controlText: NSColor(hex: 0x2a1c12), controlDrop: 2, controlDropColor: NSColor(hex: 0xcdb593),
-                keyFill: NSColor(hex: 0xf4dfae), keyBorder: NSColor(hex: 0x8a5f14), keyText: NSColor(hex: 0x2a1c12),
+                control: .white, controlBorder: Ink.tan, controlBorderWidth: 1, controlRadius: 7,
+                controlText: Ink.quiverText, controlDrop: 2, controlDropColor: Ink.tan,
+                keyFill: Ink.straw, keyBorder: Ink.brass, keyText: Ink.quiverText,
                 rowRadius: 7, menuFontSize: 13)
         case .nock:
-            let isDark = dark ?? (NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
             if isDark {
                 return ChromeStyle(
                     theme: theme, isDark: true,
@@ -98,36 +110,34 @@ struct ChromeStyle {
                 keyFill: NSColor(hex: 0x0064d2), keyBorder: .clear, keyText: .white,
                 rowRadius: 8, menuFontSize: 13)
         case .tracer:
-            let green = NSColor(hex: 0x39ff9c)
             return ChromeStyle(
                 theme: theme, isDark: true,
-                backdrop: [NSColor(hex: 0x050b09), NSColor(hex: 0x050b09)], backdropDiagonal: false,
+                backdrop: [Ink.tracerBlack, Ink.tracerBlack], backdropDiagonal: false,
                 grid: (NSColor(hex: 0x0b1a14), 32, 1),
-                card: NSColor(hex: 0x0a1512), cardBorder: NSColor(hex: 0x1f6b4a), cardBorderWidth: 1, cardRadius: 10,
+                card: Ink.tracerPanel, cardBorder: Ink.phosphorMid, cardBorderWidth: 1, cardRadius: 10,
                 menuShadow: .glow(NSColor(hex: 0x39ff9c, alpha: 0.3)),
-                text: NSColor(hex: 0xd7ffe9), secondary: NSColor(hex: 0x7fd9ae), heading: NSColor(hex: 0x7fd9ae),
+                text: Ink.tracerText, secondary: Ink.phosphorSoft, heading: Ink.phosphorSoft,
                 headingUppercase: true, headingKern: 1.4,
-                accent: green, onAccent: NSColor(hex: 0x050b09),
-                separator: NSColor(hex: 0x14382b), separatorWidth: 1,
-                control: NSColor(hex: 0x06120e), controlBorder: NSColor(hex: 0x1f6b4a), controlBorderWidth: 1, controlRadius: 5,
-                controlText: green, controlDrop: 0, controlDropColor: .clear,
-                keyFill: NSColor(hex: 0x06120e), keyBorder: green, keyText: green,
+                accent: Ink.phosphor, onAccent: Ink.tracerBlack,
+                separator: Ink.phosphorDim, separatorWidth: 1,
+                control: Ink.tracerKey, controlBorder: Ink.phosphorMid, controlBorderWidth: 1, controlRadius: 5,
+                controlText: Ink.phosphor, controlDrop: 0, controlDropColor: .clear,
+                keyFill: Ink.tracerKey, keyBorder: Ink.phosphor, keyText: Ink.phosphor,
                 rowRadius: 5, menuFontSize: 12)
         case .pewpew:
-            let ink = NSColor(hex: 0x12021f)
             return ChromeStyle(
                 theme: theme, isDark: true,
-                backdrop: [NSColor(hex: 0x1a0533), NSColor(hex: 0x1a0533)], backdropDiagonal: false,
+                backdrop: [Ink.pewNight, Ink.pewNight], backdropDiagonal: false,
                 grid: (NSColor(hex: 0x4cf0ff, alpha: 0.08), 40, 2),
-                card: NSColor(hex: 0x2a0a52), cardBorder: ink, cardBorderWidth: 3, cardRadius: 12,
-                menuShadow: .hard(NSColor(hex: 0xff3d9a)),
-                text: .white, secondary: NSColor(hex: 0xd9c2ff), heading: NSColor(hex: 0x4cf0ff),
+                card: Ink.pewPanel, cardBorder: Ink.pewInk, cardBorderWidth: 3, cardRadius: 12,
+                menuShadow: .hard(Ink.pewPink),
+                text: .white, secondary: NSColor(hex: 0xd9c2ff), heading: Ink.pewCyan,
                 headingUppercase: false, headingKern: 0.2,
-                accent: NSColor(hex: 0xffe600), onAccent: ink,
-                separator: ink, separatorWidth: 3,
-                control: .white, controlBorder: ink, controlBorderWidth: 2, controlRadius: 7,
-                controlText: ink, controlDrop: 3, controlDropColor: ink,
-                keyFill: NSColor(hex: 0xff3d9a), keyBorder: ink, keyText: ink,
+                accent: Ink.pewYellow, onAccent: Ink.pewInk,
+                separator: Ink.pewInk, separatorWidth: 3,
+                control: .white, controlBorder: Ink.pewInk, controlBorderWidth: 2, controlRadius: 7,
+                controlText: Ink.pewInk, controlDrop: 3, controlDropColor: Ink.pewInk,
+                keyFill: Ink.pewPink, keyBorder: Ink.pewInk, keyText: Ink.pewInk,
                 rowRadius: 6, menuFontSize: 14)
         }
     }
@@ -143,8 +153,7 @@ struct ChromeStyle {
             // Chunky: one step heavier than asked, in SF Rounded.
             let heavier: NSFont.Weight = weight.rawValue >= NSFont.Weight.semibold.rawValue ? .heavy
                 : (weight.rawValue >= NSFont.Weight.medium.rawValue ? .bold : .semibold)
-            let chunky = NSFont.systemFont(ofSize: size, weight: heavier)
-            return chunky.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? chunky
+            return .rounded(ofSize: size, weight: heavier)
         default:
             return base
         }
@@ -158,8 +167,7 @@ struct ChromeStyle {
         case .tracer:
             return NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
         case .pewpew:
-            let black = NSFont.systemFont(ofSize: size, weight: .black)
-            return black.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? black
+            return .rounded(ofSize: size, weight: .black)
         default:
             return NSFont.systemFont(ofSize: size, weight: .bold)
         }
@@ -179,7 +187,7 @@ struct ChromeStyle {
         var attributes: [NSAttributedString.Key: Any] = [.font: titleFont(size), .kern: -size * 0.02]
         switch theme {
         case .quiver:
-            attributes[.foregroundColor] = NSColor(hex: 0x3f2414)
+            attributes[.foregroundColor] = Ink.leatherDark
         case .tracer:
             attributes[.foregroundColor] = accent
             let glow = NSShadow()
@@ -189,7 +197,7 @@ struct ChromeStyle {
         case .pewpew:
             attributes[.foregroundColor] = accent
             let drop = NSShadow()
-            drop.shadowColor = NSColor(hex: 0xff3d9a)
+            drop.shadowColor = Ink.pewPink
             drop.shadowOffset = NSSize(width: max(2, size * 0.07), height: -max(2, size * 0.07))
             attributes[.shadow] = drop
         default:
@@ -219,13 +227,11 @@ struct ChromeStyle {
 
     func drawBackdrop(in rect: NSRect) {
         // `rect` is in a flipped view: the gradient runs from the top, or from the top left.
-        if let ctx = NSGraphicsContext.current?.cgContext,
-           let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: backdrop.map(\.cgColor) as CFArray, locations: nil) {
+        if let ctx = NSGraphicsContext.current?.cgContext {
             ctx.saveGState()
             ctx.clip(to: rect)
-            ctx.drawLinearGradient(gradient, start: CGPoint(x: backdropDiagonal ? rect.minX : rect.midX, y: rect.minY),
-                                   end: CGPoint(x: backdropDiagonal ? rect.maxX : rect.midX, y: rect.maxY),
-                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            ThemeArt.linearGradient(ctx, colors: backdrop, from: CGPoint(x: backdropDiagonal ? rect.minX : rect.midX, y: rect.minY),
+                                    to: CGPoint(x: backdropDiagonal ? rect.maxX : rect.midX, y: rect.maxY))
             ctx.restoreGState()
         }
         guard let grid else { return }
@@ -336,9 +342,7 @@ enum ChromeMark {
         ctx.saveGState()
         ctx.addPath(clip)
         ctx.clip()
-        if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors.map(\.cgColor) as CFArray, locations: nil) {
-            ctx.drawLinearGradient(g, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        }
+        ThemeArt.linearGradient(ctx, colors: colors, from: from, to: to)
         ctx.restoreGState()
     }
 
@@ -367,7 +371,7 @@ enum ChromeMark {
         case .system:
             break
         case .quiver:
-            gradient(ctx, [NSColor(hex: 0x8a5530), NSColor(hex: 0x3f2414)], from: p(0, 0), to: p(0, 120), clip: body)
+            gradient(ctx, [NSColor(hex: 0x8a5530), Ink.leatherDark], from: p(0, 0), to: p(0, 120), clip: body)
             ctx.saveGState()
             ctx.addPath(tile(ctx, inset: 6))
             ctx.setStrokeColor(NSColor(hex: 0xd9a866).cgColor)
@@ -381,7 +385,7 @@ enum ChromeMark {
             ctx.translateBy(x: -60, y: -64)
             let shafts: [(CGFloat, CGFloat)] = [(51, 22), (60, 14), (69, 24)]
             stroke(ctx, shafts.map { [p($0.0, 50), p($0.0, $0.1)] }, NSColor(hex: 0xf3e3c3), 3)
-            ctx.setFillColor(NSColor(hex: 0xe2b04a).cgColor)
+            ctx.setFillColor(Ink.gold.cgColor)
             for (x, y) in shafts {
                 ctx.addLines(between: [p(x, y), p(x - 5, y + 4), p(x - 5, y + 12), p(x, y + 8), p(x + 5, y + 12), p(x + 5, y + 4)])
                 ctx.closePath()
@@ -391,7 +395,7 @@ enum ChromeMark {
             ctx.setFillColor(NSColor(hex: 0xd19a5b).cgColor)
             ctx.fillPath()
             fill(ctx, CGRect(x: 43, y: 54, width: 34, height: 9), NSColor(hex: 0x7a4a26))
-            ctx.setFillColor(NSColor(hex: 0xe2b04a).cgColor)
+            ctx.setFillColor(Ink.gold.cgColor)
             ctx.fillEllipse(in: CGRect(x: 57, y: 55.5, width: 6, height: 6))
             stroke(ctx, [[p(49, 70), p(49, 94)], [p(71, 70), p(71, 94)]], NSColor(hex: 0x7a4a26), 1.5, cap: .butt, dash: [3, 3])
             ctx.restoreGState()
@@ -411,37 +415,37 @@ enum ChromeMark {
             ctx.setFillColor(NSColor(hex: 0x06100c).cgColor)
             ctx.fillPath()
             ctx.addPath(tile(ctx, inset: 1.5))
-            ctx.setStrokeColor(NSColor(hex: 0x1f6b4a).cgColor)
+            ctx.setStrokeColor(Ink.phosphorMid.cgColor)
             ctx.setLineWidth(3)
             ctx.strokePath()
             stroke(ctx, [[p(26, 44), p(26, 26), p(44, 26)], [p(76, 26), p(94, 26), p(94, 44)],
                          [p(94, 76), p(94, 94), p(76, 94)], [p(44, 94), p(26, 94), p(26, 76)]],
-                   NSColor(hex: 0x1f6b4a), 4, cap: .butt)
+                   Ink.phosphorMid, 4, cap: .butt)
             let trace = CGMutablePath()
             trace.move(to: p(30, 90))
             trace.addLine(to: p(84, 36))
             let streak = trace.copy(strokingWithWidth: 7, lineCap: .round, lineJoin: .round, miterLimit: 1)
-            gradient(ctx, [NSColor(hex: 0x39ff9c, alpha: 0), NSColor(hex: 0x39ff9c)], from: p(30, 90), to: p(84, 36), clip: streak)
+            gradient(ctx, [NSColor(hex: 0x39ff9c, alpha: 0), Ink.phosphor], from: p(30, 90), to: p(84, 36), clip: streak)
             ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: 14, color: NSColor(hex: 0x39ff9c).cgColor)
-            ctx.setFillColor(NSColor(hex: 0x39ff9c).cgColor)
+            ctx.setShadow(offset: .zero, blur: 14, color: Ink.phosphor.cgColor)
+            ctx.setFillColor(Ink.phosphor.cgColor)
             ctx.fillEllipse(in: CGRect(x: 76, y: 28, width: 16, height: 16))
             ctx.restoreGState()
-            ctx.setFillColor(NSColor(hex: 0xeafff4).cgColor)
+            ctx.setFillColor(Ink.phosphorWhite.cgColor)
             ctx.fillEllipse(in: CGRect(x: 79, y: 31, width: 10, height: 10))
         case .pewpew:
             ctx.saveGState()
             ctx.translateBy(x: 6, y: 6)
             ctx.addPath(body)
-            ctx.setFillColor(NSColor(hex: 0xff3d9a).cgColor)
+            ctx.setFillColor(Ink.pewPink.cgColor)
             ctx.fillPath()
             ctx.restoreGState()
-            gradient(ctx, [NSColor(hex: 0x5b1fd6), NSColor(hex: 0x2a0a6b)], from: p(0, 0), to: p(120, 120), clip: body)
+            gradient(ctx, [Ink.pewPurple, NSColor(hex: 0x2a0a6b)], from: p(0, 0), to: p(120, 120), clip: body)
             ctx.addPath(tile(ctx, inset: 2))
-            ctx.setStrokeColor(NSColor(hex: 0x12021f).cgColor)
+            ctx.setStrokeColor(Ink.pewInk.cgColor)
             ctx.setLineWidth(4)
             ctx.strokePath()
-            let ink = NSColor(hex: 0x12021f), yellow = NSColor(hex: 0xffe600), cyan = NSColor(hex: 0x4cf0ff), pink = NSColor(hex: 0xff3d9a)
+            let ink = Ink.pewInk, yellow = Ink.pewYellow, cyan = Ink.pewCyan, pink = Ink.pewPink
             fill(ctx, CGRect(x: 22, y: 44, width: 46, height: 14), ink)
             fill(ctx, CGRect(x: 18, y: 40, width: 46, height: 14), yellow)
             fill(ctx, CGRect(x: 44, y: 72, width: 46, height: 14), ink)
@@ -698,6 +702,8 @@ class ChromeButton: NSButton {
         }
     }
     private var observing = false
+    /// The last tinted icon, reused while the image and the color stay the same.
+    private var tintCache: (source: NSImage, color: NSColor, tinted: NSImage)?
 
     @objc func refreshChrome() {
         if !observing {
@@ -774,7 +780,7 @@ class ChromeButton: NSButton {
             let face = style.drawControl(in: bounds, fill: selected ? style.accent : nil,
                                          border: selected && style.controlDrop == 0 ? style.accent : nil, pressed: isHighlighted)
             if let image {
-                let tinted = image.chromeTinted(selected ? style.onAccent : style.controlText)
+                let tinted = tinted(image, selected ? style.onAccent : style.controlText)
                 let size = image.size
                 tinted.draw(in: NSRect(x: (face.midX - size.width / 2).rounded(), y: (face.midY - size.height / 2).rounded(),
                                        width: size.width, height: size.height),
@@ -810,6 +816,13 @@ class ChromeButton: NSButton {
         case .keys:
             drawKeys(style)
         }
+    }
+
+    private func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
+        if let cache = tintCache, cache.source === image, cache.color == color { return cache.tinted }
+        let tinted = image.chromeTinted(color)
+        tintCache = (image, color, tinted)
+        return tinted
     }
 
     /// One cap per modifier and one for the key; empty while recording or without shortcut.

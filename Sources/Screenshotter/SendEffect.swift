@@ -49,8 +49,6 @@ private func easeOut(_ x: CGFloat) -> CGFloat { 1 - pow(1 - x, 3) }
 final class SendScene {
     let root = CALayer()
     private(set) var duration: CFTimeInterval = 1
-    /// Moments worth a snapshot: launch, flight, impact, settle.
-    private(set) var keyTimes: [CFTimeInterval] = []
     private var steps: [(CFTimeInterval) -> Void] = []
 
     /// - Parameters:
@@ -100,10 +98,10 @@ final class SendScene {
         return layer
     }
 
-    private func polygon(_ points: [(CGFloat, CGFloat)]) -> CGPath {
+    private func polygon(_ points: [(CGFloat, CGFloat)], closed: Bool = true) -> CGPath {
         let p = CGMutablePath()
         p.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
-        p.closeSubpath()
+        if closed { p.closeSubpath() }
         return p
     }
 
@@ -129,7 +127,6 @@ final class SendScene {
 
     private func buildGlide(from a: CGPoint, to b: CGPoint, target: CGRect?) {
         duration = 1.0
-        keyTimes = [0.1, 0.28, 0.52, 0.72]
         let accent = Theme.accent
         let angle = atan2(b.y - a.y, b.x - a.x)
 
@@ -142,7 +139,7 @@ final class SendScene {
         tail.endPoint = CGPoint(x: 1, y: 0.5)
         tail.colors = [accent.withAlphaComponent(0).cgColor, accent.cgColor]
         tail.cornerRadius = 1.25
-        let head = shape(polygonOpen([(-9, 8), (0, 0), (-9, -8)]), stroke: accent, width: 3)
+        let head = shape(polygon([(-9, 8), (0, 0), (-9, -8)], closed: false), stroke: accent, width: 3)
         arrow.addSublayer(tail)
         arrow.addSublayer(head)
         // A white halo keeps the thin line readable on dark and busy backgrounds.
@@ -170,17 +167,10 @@ final class SendScene {
         }
     }
 
-    private func polygonOpen(_ points: [(CGFloat, CGFloat)]) -> CGPath {
-        let p = CGMutablePath()
-        p.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
-        return p
-    }
-
     // MARK: Quiver: a fletched arrow lands with a thud
 
     private func buildArrow(from a: CGPoint, to b: CGPoint) {
         duration = 1.15
-        keyTimes = [0.1, 0.27, 0.47, 0.75]
         let angle = atan2(b.y - a.y, b.x - a.x)
         let ux = cos(angle), uy = sin(angle)
         let s: CGFloat = 1.25
@@ -269,7 +259,6 @@ final class SendScene {
 
     private func buildTracer(from a: CGPoint, to b: CGPoint, source: CGRect) {
         duration = 1.25
-        keyTimes = [0.1, 0.3, 0.46, 0.8]
         let angle = atan2(b.y - a.y, b.x - a.x)
         let green = Ink.phosphor
 
@@ -348,7 +337,6 @@ final class SendScene {
 
     private func buildLaser(from a: CGPoint, to b: CGPoint) {
         duration = 1.2
-        keyTimes = [0.09, 0.22, 0.44, 0.7]
         let angle = atan2(b.y - a.y, b.x - a.x)
         let distance = max(1, hypot(b.x - a.x, b.y - a.y))
         let s: CGFloat = 1.5
@@ -468,6 +456,21 @@ final class SendScene {
     }
 }
 
+#if DEBUG
+extension SendScene {
+    /// Moments worth a snapshot: launch, flight, impact, settle. They follow the timings
+    /// in the builders above.
+    static func keyTimes(for effect: ThemePalette.SendEffect) -> [CFTimeInterval] {
+        switch effect {
+        case .glide: return [0.1, 0.28, 0.52, 0.72]
+        case .arrow: return [0.1, 0.27, 0.47, 0.75]
+        case .tracer: return [0.1, 0.3, 0.46, 0.8]
+        case .laser: return [0.09, 0.22, 0.44, 0.7]
+        }
+    }
+}
+#endif
+
 // MARK: - Playback
 
 /// Short animation from a preview to the Herdr window when a capture is sent.
@@ -475,12 +478,15 @@ final class SendScene {
 enum SendEffect {
     private static var players: [SendPlayer] = []
 
+    #if DEBUG
     /// Frames drawn and seconds taken by the last finished run, for the snapshot self-check.
     private(set) static var lastRun: (frames: Int, seconds: CFTimeInterval)?
+    #endif
 
-    /// `from`: the preview's frame in screen coordinates. `alpha` 0 plays it unseen, which
-    /// the snapshot mode uses to check that playback runs and cleans up.
-    static func play(from: NSRect, alpha: CGFloat = 1) {
+    /// `from`: the preview's frame in screen coordinates. Returns the overlay window; the
+    /// snapshot mode makes it transparent to check unseen that playback runs and cleans up.
+    @discardableResult
+    static func play(from: NSRect) -> NSWindow {
         let target = herdrWindowFrame()
         let end = target.map { NSPoint(x: $0.midX, y: $0.midY) } ?? NSPoint(x: from.midX + 320, y: from.midY + 260)
         let pad: CGFloat = 150
@@ -505,15 +511,17 @@ enum SendEffect {
         view.wantsLayer = true
         scene.root.contentsScale = window.backingScaleFactor
         window.contentView = view
-        window.alphaValue = alpha
         window.orderFrontRegardless()
 
         let player = SendPlayer(window: window, view: view, scene: scene) { finished in
+            #if DEBUG
             lastRun = (finished.frames, finished.elapsed)
+            #endif
             players.removeAll { $0 === finished }
         }
         players.append(player)
         player.start()
+        return window
     }
 
     /// Frame of the frontmost Herdr window, in Cocoa screen coordinates. Window bounds and
@@ -541,8 +549,10 @@ private final class SendPlayer: NSObject {
     private let onFinish: @MainActor (SendPlayer) -> Void
     private var link: CADisplayLink?
     private var startTime: CFTimeInterval = 0
+    #if DEBUG
     private(set) var frames = 0
     private(set) var elapsed: CFTimeInterval = 0
+    #endif
 
     init(window: NSWindow, view: NSView, scene: SendScene, onFinish: @escaping @MainActor (SendPlayer) -> Void) {
         self.window = window
@@ -560,8 +570,10 @@ private final class SendPlayer: NSObject {
 
     @objc private func tick(_ link: CADisplayLink) {
         let t = CACurrentMediaTime() - startTime
+        #if DEBUG
         frames += 1
         elapsed = t
+        #endif
         scene.apply(min(t, scene.duration))
         guard t >= scene.duration else { return }
         link.invalidate()

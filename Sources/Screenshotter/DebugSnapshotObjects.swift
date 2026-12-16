@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import ScreenshotterCore
 
@@ -5,15 +6,15 @@ import ScreenshotterCore
 /// the send animation, per theme, at 2x.
 extension DebugSnapshot {
     static func snapshotObjects(dir: URL, sample: URL) {
-        guard let image = NSImage(contentsOf: sample) else { return }
+        guard let image = NSImage(contentsOf: sample), let thumb = PreviewPanel.thumbnail(of: sample) else { return }
         for theme in AppTheme.allCases {
             Theme.current = theme
             NSApp.appearance = NSAppearance(named: .aqua)
-            snapshot(theme, suffix: "", dir: dir, sample: sample, image: image)
+            snapshot(theme, suffix: "", dir: dir, sample: sample, image: image, thumb: thumb)
             // System and Nock follow the system appearance; the other themes have one look.
             if theme == .system || theme == .nock {
                 NSApp.appearance = NSAppearance(named: .darkAqua)
-                snapshot(theme, suffix: "-dark", dir: dir, sample: sample, image: image, sendFrames: false)
+                snapshot(theme, suffix: "-dark", dir: dir, sample: sample, image: image, thumb: thumb, sendFrames: false)
             }
         }
         NSApp.appearance = NSAppearance(named: .aqua)
@@ -22,7 +23,7 @@ extension DebugSnapshot {
         if CommandLine.arguments.contains("--check-send") {
             for theme in AppTheme.allCases {
                 Theme.current = theme
-                SendEffect.play(from: NSRect(x: 200, y: 200, width: 200, height: 130), alpha: 0)
+                SendEffect.play(from: NSRect(x: 200, y: 200, width: 200, height: 130)).alphaValue = 0
                 RunLoop.main.run(until: Date().addingTimeInterval(1.6))
                 let run = SendEffect.lastRun
                 print("send-live \(theme.rawValue): frames=\(run?.frames ?? 0) seconds=\(String(format: "%.2f", run?.seconds ?? 0))")
@@ -31,7 +32,7 @@ extension DebugSnapshot {
         Theme.current = .system
     }
 
-    private static func snapshot(_ theme: AppTheme, suffix: String, dir: URL, sample: URL, image: NSImage, sendFrames: Bool = true) {
+    private static func snapshot(_ theme: AppTheme, suffix: String, dir: URL, sample: URL, image: NSImage, thumb: NSImage, sendFrames: Bool = true) {
         let name = theme.rawValue + suffix
 
         // Pin: the image area 360 pt wide, as "PIN 03" to show the running number.
@@ -43,10 +44,10 @@ extension DebugSnapshot {
 
         // Preview with its hover controls, with and without room for the big send button.
         PreviewContentView.alwaysShowsSend = true
-        let preview = PreviewPanel(fileURL: sample, image: image)
+        let preview = PreviewPanel(fileURL: sample, image: thumb)
         preview.card.showHoverControlsForSnapshot()
         write(view: preview.contentView, to: dir.appendingPathComponent("theme-\(name)-preview.png"))
-        let idle = PreviewPanel(fileURL: sample, image: image)
+        let idle = PreviewPanel(fileURL: sample, image: thumb)
         write(view: idle.contentView, to: dir.appendingPathComponent("theme-\(name)-preview-idle.png"))
         let short = PreviewPanel(fileURL: sample, image: NSImage(size: NSSize(width: 700, height: 90)))
         short.card.showHoverControlsForSnapshot()
@@ -61,7 +62,7 @@ extension DebugSnapshot {
         let source = CGRect(x: 36, y: 70, width: 180, height: 120)
         let target = CGRect(x: 420, y: 40, width: 190, height: 150)
         let scene = SendScene(theme: theme, size: size, source: source, to: CGPoint(x: target.midX, y: target.midY), target: target)
-        for (index, time) in scene.keyTimes.enumerated() {
+        for (index, time) in SendScene.keyTimes(for: theme.palette.sendEffect).enumerated() {
             scene.apply(time)
             write(scene: scene, size: size, source: source, target: target, theme: theme,
                   to: dir.appendingPathComponent("theme-\(name)-send-\(index + 1).png"))
@@ -95,10 +96,10 @@ extension DebugSnapshot {
         let backdrop: NSColor, card: NSColor, terminal: NSColor
         switch theme {
         case .system: (backdrop, card, terminal) = (NSColor(hex: 0xe6e6eb), .white, NSColor(hex: 0x1c1c1e))
-        case .quiver: (backdrop, card, terminal) = (NSColor(hex: 0xd9bd97), NSColor(hex: 0xfffaf2), NSColor(hex: 0x2a1c12))
+        case .quiver: (backdrop, card, terminal) = (NSColor(hex: 0xd9bd97), Ink.cream, Ink.quiverText)
         case .nock: (backdrop, card, terminal) = (NSColor(hex: 0xa9a2f2), .white, NSColor(hex: 0x1c1c1e))
-        case .tracer: (backdrop, card, terminal) = (NSColor(hex: 0x07110e), NSColor(hex: 0x0d1f19), NSColor(hex: 0x06120e))
-        case .pewpew: (backdrop, card, terminal) = (NSColor(hex: 0x2a0a52), .white, NSColor(hex: 0x12021f))
+        case .tracer: (backdrop, card, terminal) = (NSColor(hex: 0x07110e), NSColor(hex: 0x0d1f19), Ink.tracerKey)
+        case .pewpew: (backdrop, card, terminal) = (Ink.pewPanel, .white, Ink.pewInk)
         }
         ctx.setFillColor(backdrop.cgColor)
         ctx.fill(CGRect(origin: .zero, size: size))
@@ -113,3 +114,4 @@ extension DebugSnapshot {
         print(url.lastPathComponent)
     }
 }
+#endif

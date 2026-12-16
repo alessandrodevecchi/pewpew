@@ -24,8 +24,9 @@ enum HerdrSender {
 
     static var isAvailable: Bool { Shell.find("herdr-app") != nil }
 
-    /// Focused agent, then the other agents. Empty when Herdr is not running.
-    static func targets() -> (focused: String?, list: [HerdrTerminal]) {
+    /// Focused agent, then the other agents. Empty when Herdr is not running. Runs two
+    /// tools with a timeout each: call it off the main thread.
+    nonisolated static func targets() -> (focused: String?, list: [HerdrTerminal]) {
         let focused = focusedAgent()
         guard let hc = Shell.find("hc"), let out = Shell.run(hc, ["ls"]), out.status == 0,
               let terminals = HerdrParsing.terminals(fromListJSON: out.stdout)
@@ -33,7 +34,7 @@ enum HerdrSender {
         return (focused, HerdrParsing.sendTargets(terminals, focused: focused))
     }
 
-    static func focusedAgent() -> String? {
+    nonisolated static func focusedAgent() -> String? {
         guard let app = Shell.find("herdr-app"), let out = Shell.run(app, ["status"]), out.status == 0 else { return nil }
         return HerdrParsing.focusedAgent(fromStatusJSON: out.stdout)
     }

@@ -20,7 +20,12 @@ BIN="$(swift build -c release --show-bin-path)/$APP_NAME"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
+# Debug symbols go to .build/Screenshotter.dSYM, outside the app, for symbolicating crash
+# reports. The app gets a stripped copy; the build output keeps its symbols.
+DSYM=".build/$APP_NAME.dSYM"
+rm -rf "$DSYM"
+dsymutil "$BIN" -o "$DSYM"
+strip -o "$APP/Contents/MacOS/$APP_NAME" "$BIN"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
