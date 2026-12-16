@@ -682,7 +682,9 @@ final class ChromeHeaderView: NSStackView {
         let title = ChromeLabel(labelWithString: style.wordmark)
         title.pointSize = 30
         title.role = .title
-        let tagline = ChromeLabel(labelWithString: style.theme.tagline)
+        // In the PewPew theme the wordmark is the app's name, so the line under it is the
+        // app's slogan rather than the theme's description.
+        let tagline = ChromeLabel(labelWithString: style.theme == .pewpew ? "Screenshots go pew, so agents go brr." : style.theme.tagline)
         tagline.role = .tagline
         let text = NSStackView(views: [kickerLabel, title, tagline])
         text.orientation = .vertical
