@@ -448,3 +448,57 @@ enum ThemeArt {
         return CGRect(x: (rect.midX - w / 2).rounded(), y: (rect.midY - h / 2).rounded(), width: w, height: h)
     }
 }
+
+// MARK: - Send glyph
+
+extension ThemeArt {
+    /// The theme's glyph for "send", the same on previews, pins and the editor: a fletched
+    /// arrow in flight for Quiver, a paper plane for the other themes.
+    /// `pointSize` nil gives the symbol's default size; `color` nil gives a template image.
+    static func sendGlyph(theme: AppTheme = Theme.current, pointSize: CGFloat? = nil, weight: NSFont.Weight = .medium,
+                          color: NSColor? = nil) -> NSImage? {
+        guard theme == .quiver else {
+            var image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: "Send")
+            if let pointSize { image = image?.withSymbolConfiguration(.init(pointSize: pointSize, weight: weight)) }
+            if let color { image = image?.withSymbolConfiguration(.init(paletteColors: [color])) }
+            return image
+        }
+        let side = ((pointSize ?? 13) * 1.3).rounded()
+        let heavy = weight.rawValue >= NSFont.Weight.bold.rawValue
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            drawFletchedArrow(ctx, center: CGPoint(x: rect.midX, y: rect.midY), size: side, color: color ?? .black, heavy: heavy)
+            return true
+        }
+        image.isTemplate = color == nil
+        image.accessibilityDescription = "Send"
+        return image
+    }
+
+    /// An arrow flying up and to the right, with two pairs of feathers, in a box `size` wide.
+    static func drawFletchedArrow(_ ctx: CGContext, center: CGPoint, size: CGFloat, color: NSColor, heavy: Bool = false) {
+        let k = size / 18
+        ctx.saveGState()
+        ctx.translateBy(x: center.x - 9 * k, y: center.y - 9 * k)
+        ctx.scaleBy(x: k, y: k)
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setFillColor(color.cgColor)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.setLineWidth(heavy ? 2 : 1.6)
+        ctx.move(to: CGPoint(x: 3.2, y: 3.2)); ctx.addLine(to: CGPoint(x: 13.5, y: 13.5))
+        ctx.strokePath()
+        ctx.move(to: CGPoint(x: 16.6, y: 16.6)); ctx.addLine(to: CGPoint(x: 9.8, y: 14.9)); ctx.addLine(to: CGPoint(x: 14.9, y: 9.8))
+        ctx.closePath()
+        ctx.setLineWidth(0.8)
+        ctx.drawPath(using: .fillStroke)
+        ctx.setLineWidth(heavy ? 1.6 : 1.3)
+        for offset in [CGFloat(0), 2.7] {
+            let o = 3.2 + offset
+            ctx.move(to: CGPoint(x: o, y: o)); ctx.addLine(to: CGPoint(x: o - 2, y: o + 3.4))
+            ctx.move(to: CGPoint(x: o, y: o)); ctx.addLine(to: CGPoint(x: o + 3.4, y: o - 2))
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+}

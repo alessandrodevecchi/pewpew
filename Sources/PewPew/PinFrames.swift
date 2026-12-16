@@ -5,8 +5,10 @@ import PewPewCore
 /// (Quiver), a glass card (Nock), a CRT terminal (Tracer) or a retro handheld (PewPew).
 ///
 /// The frame has a fixed thickness in points; the image fills what is left and keeps its
-/// proportions. Parts of some frames act as controls: the pushpin, the CRT's knobs and
-/// lamp, the handheld's D-pad, pill and buttons.
+/// proportions. Every frame carries send, copy and close controls outside the image: a
+/// capsule under the plain pin, a strip in the glass card's header, brass studs on the
+/// board's lower rail, the CRT's knobs, the handheld's buttons. The pushpin, the CRT's lamp
+/// and the handheld's D-pad and pill are controls too.
 @MainActor
 final class PinFrameView: NSView {
     let style: ThemePalette.PinFrame
@@ -25,6 +27,7 @@ final class PinFrameView: NSView {
 
     private var overlay: PinOverlayView?
     private var glass: NSVisualEffectView?
+    private var glassChrome: PinOverlayView?
     private var hotspots: [Spot: PinHotspot] = [:]
     /// Only the pressed control is redrawn: a full pass over the wooden board is slow.
     fileprivate var pressed: Spot? {
@@ -46,19 +49,39 @@ final class PinFrameView: NSView {
 
     fileprivate enum Spot: Hashable {
         case pushpin, knobSend, knobCopy, knobClose, up, down, left, right, buttonClose, buttonCopy, buttonSend, effect
+        /// The three controls of the plain, glass and board frames.
+        case send, copy, close
     }
 
-    /// The pushpin lives in the overlay, every other control in the frame.
+    /// The pushpin lives in the overlay, the glass card's strip in its chrome, every other
+    /// control in the frame.
     private func invalidate(_ spot: Spot) {
         let area = rect(of: spot).insetBy(dx: -8, dy: -8)
-        if spot == .pushpin { overlay?.setNeedsDisplay(area) } else { setNeedsDisplay(area) }
+        if spot == .pushpin {
+            overlay?.setNeedsDisplay(area)
+        } else if style == .glass {
+            glassChrome?.setNeedsDisplay(area)
+        } else {
+            setNeedsDisplay(area)
+        }
     }
+
+    #if DEBUG
+    /// Draws one of the send, copy and close controls (0, 1, 2) as pressed, for snapshots.
+    func pressControlForSnapshot(_ index: Int) {
+        switch style {
+        case .plain, .glass, .metalBoard: pressed = [.send, .copy, .close][index]
+        case .crt: pressed = [.knobSend, .knobCopy, .knobClose][index]
+        case .handheld: pressed = [.buttonSend, .buttonCopy, .buttonClose][index]
+        }
+    }
+    #endif
 
     /// Space the frame takes around the image, including the room for its drawn shadow.
     static func insets(for style: ThemePalette.PinFrame) -> NSEdgeInsets {
         switch style {
-        case .plain: return NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
-        case .metalBoard: return NSEdgeInsets(top: 62, left: 58, bottom: 66, right: 58)
+        case .plain: return NSEdgeInsets(top: 0, left: 0, bottom: 34, right: 0)
+        case .metalBoard: return NSEdgeInsets(top: 62, left: 58, bottom: 90, right: 58)
         case .glass: return NSEdgeInsets(top: 35, left: 10, bottom: 10, right: 10)
         case .crt: return NSEdgeInsets(top: 38, left: 42, bottom: 78, right: 42)
         case .handheld: return NSEdgeInsets(top: 37, left: 39, bottom: 134, right: 47)
@@ -68,7 +91,7 @@ final class PinFrameView: NSView {
     /// Smallest image area that still leaves room for the frame's details.
     static func minImageSize(for style: ThemePalette.PinFrame) -> NSSize {
         switch style {
-        case .plain: return NSSize(width: 60, height: 40)
+        case .plain: return NSSize(width: 96, height: 40)
         case .metalBoard: return NSSize(width: 120, height: 70)
         case .glass: return NSSize(width: 110, height: 50)
         case .crt: return NSSize(width: 170, height: 80)
@@ -117,6 +140,7 @@ final class PinFrameView: NSView {
             glass.addSubview(chrome)
             chrome.frame = glass.bounds
             chrome.autoresizingMask = [.width, .height]
+            glassChrome = chrome
         }
         imageView.autoresizingMask = []
         addSubview(imageView)
@@ -127,12 +151,12 @@ final class PinFrameView: NSView {
         }
         let spots: [(Spot, String)]
         switch style {
-        case .metalBoard: spots = [(.pushpin, "Pull the pin out to unpin")]
+        case .metalBoard: spots = [(.pushpin, "Pull the pin out to unpin"), (.send, "Send to Herdr"), (.copy, "Copy"), (.close, "Close (Esc)")]
         case .crt: spots = [(.effect, "Scanlines on or off"), (.knobSend, "Send to Herdr"), (.knobCopy, "Copy"), (.knobClose, "Close (Esc)")]
         case .handheld: spots = [(.up, "Nudge up"), (.down, "Nudge down"), (.left, "Nudge left"), (.right, "Nudge right"),
                                  (.effect, "Pixel grid on or off"),
                                  (.buttonClose, "Close (Esc)"), (.buttonCopy, "Copy"), (.buttonSend, "Send to Herdr")]
-        case .plain, .glass: spots = []
+        case .plain, .glass: spots = [(.send, "Send to Herdr"), (.copy, "Copy"), (.close, "Close (Esc)")]
         }
         for (spot, tip) in spots {
             let view = PinHotspot()
@@ -162,9 +186,9 @@ final class PinFrameView: NSView {
 
     private func perform(_ spot: Spot) {
         switch spot {
-        case .pushpin, .knobClose, .buttonClose: onClose?()
-        case .knobCopy, .buttonCopy: onCopy?()
-        case .knobSend, .buttonSend: onSend?()
+        case .pushpin, .knobClose, .buttonClose, .close: onClose?()
+        case .knobCopy, .buttonCopy, .copy: onCopy?()
+        case .knobSend, .buttonSend, .send: onSend?()
         case .effect: onToggleEffect?()
         case .up: onNudge?(0, 1)
         case .down: onNudge?(0, -1)
@@ -191,7 +215,27 @@ final class PinFrameView: NSView {
 
     // Quiver
     private var board: NSRect { NSRect(x: 12, y: 20, width: bounds.width - 24, height: bounds.height - 28) }
-    private var parchment: NSRect { board.insetBy(dx: 25, dy: 25) }
+    /// The sheet sits high on the board: the wide lower rail holds the brass studs.
+    private var parchment: NSRect {
+        NSRect(x: board.minX + 25, y: board.minY + 49, width: board.width - 50, height: board.height - 74)
+    }
+
+    // Send, copy, close: a capsule under the plain pin, a strip in the glass header.
+    private var controlStrip: NSRect {
+        style == .glass
+            ? NSRect(x: bounds.maxX - 8 - 84, y: bounds.maxY - 18 - 12, width: 84, height: 24)
+            : NSRect(x: bounds.maxX - 97, y: 1, width: 96, height: 26)
+    }
+    /// The three controls from the left: send, copy, close.
+    private func control(_ index: Int) -> NSRect {
+        if style == .metalBoard {
+            let d: CGFloat = 24
+            return NSRect(x: parchment.maxX - 2 - d - CGFloat(2 - index) * 31, y: board.minY + 29 - d / 2, width: d, height: d)
+        }
+        let strip = controlStrip
+        let w = strip.width / 3
+        return NSRect(x: strip.minX + CGFloat(index) * w, y: strip.minY, width: w, height: strip.height)
+    }
     fileprivate var pushpinTip: NSPoint { NSPoint(x: imageView.frame.midX, y: imageView.frame.maxY - 7) }
 
     // Tracer
@@ -232,6 +276,9 @@ final class PinFrameView: NSView {
         case .pushpin:
             let t = pushpinTip
             return NSRect(x: t.x - 13, y: t.y + 8, width: 26, height: 30)
+        case .send: return control(0)
+        case .copy: return control(1)
+        case .close: return control(2)
         case .knobSend: return crtKnob(0).insetBy(dx: -4, dy: -4)
         case .knobCopy: return crtKnob(1).insetBy(dx: -4, dy: -4)
         case .knobClose: return crtKnob(2).insetBy(dx: -4, dy: -4)
@@ -254,7 +301,7 @@ final class PinFrameView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         switch style {
-        case .plain: break
+        case .plain: drawControlStrip(ctx)
         case .glass: drawGlassFallback(ctx)
         case .metalBoard: drawBoard(ctx)
         case .crt: drawCRT(ctx)
@@ -269,6 +316,110 @@ final class PinFrameView: NSView {
         ctx.addPath(ThemeArt.roundedPath(bounds, radius: 16))
         ctx.setFillColor((dark ? NSColor(white: 0.16, alpha: 0.7) : NSColor(white: 1, alpha: 0.62)).cgColor)
         ctx.fillPath()
+    }
+
+    /// Send, copy and close as one capsule of small symbol buttons. Send takes the accent.
+    fileprivate func drawControlStrip(_ ctx: CGContext) {
+        let dark = effectiveAppearance.isDark
+        let onGlass = style == .glass
+        let strip = controlStrip
+        let shape = ThemeArt.roundedPath(strip, radius: strip.height / 2)
+        ctx.saveGState()
+        ctx.addPath(shape)
+        ctx.clip()
+        let fill: NSColor = onGlass ? NSColor(white: 1, alpha: dark ? 0.1 : 0.5) : (dark ? NSColor(white: 0.19, alpha: 0.97) : NSColor(white: 1, alpha: 0.97))
+        ctx.setFillColor(fill.cgColor)
+        ctx.fill(strip)
+        let spots: [Spot] = [.send, .copy, .close]
+        if let index = spots.firstIndex(where: { $0 == pressed }) {
+            ctx.setFillColor((dark ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.12)).cgColor)
+            ctx.fill(control(index))
+        }
+        ctx.restoreGState()
+        ctx.addPath(ThemeArt.roundedPath(strip.insetBy(dx: 0.5, dy: 0.5), radius: strip.height / 2 - 0.5))
+        ctx.setLineWidth(1)
+        let edge: NSColor = onGlass ? NSColor(white: 1, alpha: dark ? 0.2 : 0.85) : (dark ? NSColor(white: 1, alpha: 0.2) : NSColor(white: 0, alpha: 0.14))
+        ctx.setStrokeColor(edge.cgColor)
+        ctx.strokePath()
+
+        let ink = dark ? NSColor(white: 1, alpha: 0.9) : NSColor(white: 0.1, alpha: 0.82)
+        let theme: AppTheme = onGlass ? .nock : .system
+        let size: CGFloat = onGlass ? 11 : 12
+        func symbol(_ name: String) -> NSImage? {
+            NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .semibold).applying(.init(paletteColors: [ink])))
+        }
+        let images = [ThemeArt.sendGlyph(theme: theme, pointSize: size, weight: .semibold, color: Theme.accent),
+                      symbol(onGlass ? "square.on.square" : "doc.on.doc"), symbol("xmark")]
+        for (index, image) in images.enumerated() {
+            guard let image else { continue }
+            let cell = control(index)
+            let s = image.size
+            // The round ends of the capsule push the outer icons a little toward the middle.
+            let nudge: CGFloat = index == 0 ? 1 : index == 2 ? -1 : 0
+            image.draw(in: NSRect(x: (cell.midX - s.width / 2 + nudge).rounded(), y: (cell.midY - s.height / 2).rounded(), width: s.width, height: s.height))
+        }
+    }
+
+    /// A domed brass stud on the board's rail, with its glyph engraved.
+    private func drawStud(_ ctx: CGContext, in rect: NSRect, glyph: ButtonGlyph, down: Bool) {
+        let r = down ? rect.offsetBy(dx: 0, dy: -0.75) : rect
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0.5, height: down ? -0.75 : -2), blur: down ? 1.5 : 3.5, color: NSColor(hex: 0x1e0f05, alpha: 0.75).cgColor)
+        ctx.setFillColor(NSColor(hex: 0x6b4a12).cgColor)
+        ctx.fillEllipse(in: r)
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addEllipse(in: r); ctx.clip()
+        ThemeArt.radialGradient(ctx, colors: down ? [NSColor(hex: 0xe9c870), NSColor(hex: 0xc0902c), NSColor(hex: 0x7d5512)]
+                                                  : [NSColor(hex: 0xffefb4), NSColor(hex: 0xdcae45), NSColor(hex: 0x8f6316)],
+                                locations: [0, 0.55, 1], center: CGPoint(x: r.midX, y: r.midY), radius: r.width * 0.62,
+                                focus: CGPoint(x: r.midX - r.width * 0.2, y: r.midY + r.height * 0.24))
+        ctx.restoreGState()
+        // Turned rim: a dark outline and a fine groove inside it.
+        ctx.setLineWidth(1)
+        ctx.setStrokeColor(NSColor(hex: 0x4a3008).cgColor)
+        ctx.strokeEllipse(in: r.insetBy(dx: 0.5, dy: 0.5))
+        ctx.setLineWidth(0.75)
+        ctx.setStrokeColor(NSColor(hex: 0x7a5410, alpha: 0.7).cgColor)
+        ctx.strokeEllipse(in: r.insetBy(dx: 2.6, dy: 2.6))
+        ctx.setStrokeColor(NSColor(hex: 0xfff3c4, alpha: 0.55).cgColor)
+        ctx.strokeEllipse(in: r.insetBy(dx: 3.3, dy: 3.3))
+        // Engraved: the cut in dark walnut, its lower edge catching the light.
+        let c = CGPoint(x: r.midX, y: r.midY)
+        strokeGlyph(ctx, glyph, center: CGPoint(x: c.x + 0.3, y: c.y - 0.6), color: NSColor(hex: 0xfff3c4, alpha: 0.5))
+        strokeGlyph(ctx, glyph, center: c, color: NSColor(hex: 0x3f2414))
+    }
+
+    private func strokeGlyph(_ ctx: CGContext, _ glyph: ButtonGlyph, center c: CGPoint, color: NSColor) {
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        switch glyph {
+        case .close:
+            ctx.setLineWidth(1.9)
+            ctx.move(to: CGPoint(x: c.x - 3.3, y: c.y - 3.3)); ctx.addLine(to: CGPoint(x: c.x + 3.3, y: c.y + 3.3))
+            ctx.move(to: CGPoint(x: c.x - 3.3, y: c.y + 3.3)); ctx.addLine(to: CGPoint(x: c.x + 3.3, y: c.y - 3.3))
+            ctx.strokePath()
+        case .copy:
+            ctx.setLineWidth(1.5)
+            let back = CGRect(x: c.x - 5, y: c.y - 1.8, width: 6.8, height: 6.8)
+            let front = CGRect(x: c.x - 1.8, y: c.y - 5, width: 6.8, height: 6.8)
+            // The back sheet shows only where the front one does not cover it.
+            ctx.saveGState()
+            ctx.addRect(back.insetBy(dx: -3, dy: -3))
+            ctx.addRect(front.insetBy(dx: -1.4, dy: -1.4))
+            ctx.clip(using: .evenOdd)
+            ctx.addPath(ThemeArt.roundedPath(back, radius: 1.6))
+            ctx.strokePath()
+            ctx.restoreGState()
+            ctx.addPath(ThemeArt.roundedPath(front, radius: 1.6))
+            ctx.strokePath()
+        case .send:
+            ThemeArt.drawFletchedArrow(ctx, center: c, size: 14.5, color: color)
+        }
+        ctx.restoreGState()
     }
 
     private func drawBoard(_ ctx: CGContext) {
@@ -332,6 +483,24 @@ final class PinFrameView: NSView {
         for p in [NSPoint(x: sheet.minX + 8, y: sheet.minY + 8), NSPoint(x: sheet.maxX - 8, y: sheet.minY + 8),
                   NSPoint(x: sheet.minX + 8, y: sheet.maxY - 8), NSPoint(x: sheet.maxX - 8, y: sheet.maxY - 8)] {
             ThemeArt.drawTack(ctx, center: p)
+        }
+
+        // Brass studs on the lower rail: send, copy, close. The pin's number is burned in
+        // beside them when the board is wide enough.
+        let studs: [(Spot, ButtonGlyph)] = [(.send, .send), (.copy, .copy), (.close, .close)]
+        for (index, (spot, glyph)) in studs.enumerated() {
+            drawStud(ctx, in: control(index), glyph: glyph, down: pressed == spot)
+        }
+        let brand = NSAttributedString(string: "Pin N\u{00BA} \(number)", attributes: [
+            .font: NSFont(descriptor: NSFont.systemFont(ofSize: 12, weight: .semibold).fontDescriptor.withDesign(.serif)?.withSymbolicTraits(.italic)
+                          ?? NSFont.systemFont(ofSize: 12).fontDescriptor, size: 12) ?? NSFont.systemFont(ofSize: 12),
+            .foregroundColor: NSColor(hex: 0x1e0f05, alpha: 0.78), .kern: 0.3,
+        ])
+        if sheet.minX + 4 + brand.size().width < control(0).minX - 10 {
+            let at = NSPoint(x: sheet.minX + 4, y: control(0).midY - brand.size().height / 2)
+            NSAttributedString(string: brand.string, attributes: brand.attributes(at: 0, effectiveRange: nil)
+                .merging([.foregroundColor: NSColor(hex: 0xffdfb0, alpha: 0.22)]) { _, new in new }).draw(at: NSPoint(x: at.x + 0.4, y: at.y - 0.8))
+            brand.draw(at: at)
         }
 
         // The capture as a print with a thin white border, lying on the sheet.
@@ -762,13 +931,19 @@ final class PinFrameView: NSView {
         let title = NSAttributedString(string: "Pinned", attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.labelColor,
         ])
+        // Header: the pin mark, the title when there is room, then the control strip.
         let rowY = bounds.maxY - 10 - 8
-        title.draw(at: NSPoint(x: 12, y: rowY - title.size().height / 2))
+        var x: CGFloat = 12
         let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [Theme.accent]))
         if let pin = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
             let s = pin.size
-            pin.draw(in: NSRect(x: bounds.maxX - 12 - s.width, y: rowY - s.height / 2, width: s.width, height: s.height))
+            pin.draw(in: NSRect(x: x, y: rowY - s.height / 2, width: s.width, height: s.height))
+            x += s.width + 6
         }
+        if x + title.size().width < controlStrip.minX - 8 {
+            title.draw(at: NSPoint(x: x, y: rowY - title.size().height / 2))
+        }
+        drawControlStrip(ctx)
         ctx.addPath(ThemeArt.roundedPath(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 15.5))
         ctx.setLineWidth(1)
         ctx.setStrokeColor(NSColor(white: 1, alpha: dark ? 0.22 : 0.95).cgColor)
