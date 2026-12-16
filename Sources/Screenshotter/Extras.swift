@@ -1,4 +1,5 @@
 import AppKit
+import ScreenshotterCore
 import Vision
 
 /// Short message that floats near the bottom of the screen and fades out.
@@ -8,38 +9,20 @@ enum Toast {
 
     static func show(_ message: String) {
         panel?.orderOut(nil)
-        let label = NSTextField(labelWithString: message)
-        label.font = Theme.font(size: 14, weight: .semibold)
-        label.textColor = Theme.palette.text?.nsColor ?? .labelColor
-        label.sizeToFit()
-        let size = NSSize(width: label.frame.width + 32, height: label.frame.height + 18)
+        let content = ToastView(message: message)
+        let size = content.frame.size
         let p = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.level = .statusBar
         p.backgroundColor = .clear
         p.isOpaque = false
         p.ignoresMouseEvents = true
-        p.hasShadow = true
+        // Themed toasts draw their own shadow or glow.
+        p.hasShadow = content.usesWindowShadow
         p.collectionBehavior = [.canJoinAllSpaces, .transient]
-        let box = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
-        box.material = .hudWindow
-        box.state = .active
-        box.blendingMode = .behindWindow
-        box.wantsLayer = true
-        box.layer?.cornerRadius = size.height / 2
-        box.layer?.masksToBounds = true
-        if let surface = Theme.palette.surface {
-            // Themed toasts are solid, with the theme's border.
-            box.state = .inactive
-            box.layer?.backgroundColor = surface.nsColor.cgColor
-            box.layer?.borderColor = Theme.border.cgColor
-            box.layer?.borderWidth = Theme.palette.borderWidth
-        }
-        label.frame.origin = NSPoint(x: 16, y: 9)
-        box.addSubview(label)
-        p.contentView = box
+        p.contentView = content
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         if let f = screen?.visibleFrame {
-            p.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.minY + 80))
+            p.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.minY + 80 - content.margin))
         }
         p.alphaValue = 0
         p.orderFrontRegardless()
@@ -59,6 +42,160 @@ enum Toast {
                     if panel === p { panel = nil }
                 }
             })
+        }
+    }
+}
+
+/// The toast's body in the current theme: a glass capsule (System, Nock), a cream card
+/// with an arrow (Quiver), a terminal line (Tracer), a yellow arcade plate (PewPew).
+@MainActor
+final class ToastView: NSView {
+    private let theme = Theme.current
+    private let text: NSAttributedString
+    private let body: NSSize
+    /// Room around the body for the drawn shadow or glow.
+    let margin: CGFloat
+
+    var usesWindowShadow: Bool { theme == .system || theme == .nock }
+
+    /// Width of the glyph before the text, including its gap.
+    private var lead: CGFloat {
+        switch theme {
+        case .system, .nock: return 0
+        case .quiver: return 40
+        case .tracer: return 0
+        case .pewpew: return 28
+        }
+    }
+
+    init(message: String) {
+        let theme = Theme.current
+        switch theme {
+        case .system, .nock:
+            text = NSAttributedString(string: message, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        case .quiver:
+            text = NSAttributedString(string: message, attributes: [.font: Theme.font(size: 14.5, weight: .semibold), .foregroundColor: Ink.quiverText])
+        case .tracer:
+            let line = NSMutableAttributedString(string: "> ", attributes: [.font: ThemeArt.monoFont(size: 13, weight: .bold), .foregroundColor: Ink.phosphor])
+            line.append(NSAttributedString(string: message, attributes: [.font: ThemeArt.monoFont(size: 13, weight: .medium), .foregroundColor: Ink.tracerText]))
+            text = line
+        case .pewpew:
+            text = NSAttributedString(string: message, attributes: [.font: Theme.font(size: 14, weight: .heavy), .foregroundColor: Ink.pewInk])
+        }
+        margin = theme == .system || theme == .nock ? 0 : 24
+        let t = text.size()
+        let extra: CGFloat
+        switch theme {
+        case .system, .nock: extra = 0
+        case .quiver: extra = 40
+        case .tracer: extra = 14 // the cursor
+        case .pewpew: extra = 28
+        }
+        body = NSSize(width: ceil(t.width) + extra + (theme == .pewpew ? 36 : 32), height: ceil(t.height) + (theme == .pewpew ? 22 : 18))
+        super.init(frame: NSRect(x: 0, y: 0, width: body.width + margin * 2, height: body.height + margin * 2))
+        if usesWindowShadow {
+            let glass = NSVisualEffectView(frame: bounds)
+            glass.material = .hudWindow
+            glass.state = .active
+            glass.blendingMode = .behindWindow
+            glass.wantsLayer = true
+            glass.layer?.cornerRadius = body.height / 2
+            glass.layer?.masksToBounds = true
+            glass.autoresizingMask = [.width, .height]
+            let label = NSTextField(labelWithAttributedString: text)
+            label.sizeToFit()
+            label.frame.origin = NSPoint(x: 16, y: ((body.height - label.frame.height) / 2).rounded())
+            glass.addSubview(label)
+            addSubview(glass)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let rect = NSRect(x: margin, y: margin, width: body.width, height: body.height)
+        let textSize = text.size()
+        let textY = (rect.midY - textSize.height / 2).rounded()
+        switch theme {
+        case .system, .nock:
+            // Seen only where the visual effect view does not render (snapshots).
+            let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ctx.addPath(ThemeArt.roundedPath(rect, radius: rect.height / 2))
+            ctx.setFillColor((dark ? NSColor(white: 0.18, alpha: 0.85) : NSColor(white: 0.96, alpha: 0.85)).cgColor)
+            ctx.fillPath()
+        case .quiver:
+            let path = ThemeArt.roundedPath(rect, radius: 12)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 14, color: NSColor(hex: 0x4a2a14, alpha: 0.32).cgColor)
+            ctx.addPath(path)
+            ctx.setFillColor(Ink.cream.cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+            ctx.addPath(ThemeArt.roundedPath(rect.insetBy(dx: 0.5, dy: 0.5), radius: 11.5))
+            ctx.setLineWidth(1)
+            ctx.setStrokeColor(NSColor(hex: 0xdcc8ac).cgColor)
+            ctx.strokePath()
+            // A small fletched arrow, as in the send animation.
+            let s: CGFloat = 0.3
+            let tip = CGPoint(x: rect.minX + 16 + 96 * s, y: rect.midY)
+            ctx.setStrokeColor(Ink.walnut.cgColor)
+            ctx.setLineWidth(1.4)
+            ctx.move(to: CGPoint(x: tip.x - 88 * s, y: tip.y)); ctx.addLine(to: CGPoint(x: tip.x - 12 * s, y: tip.y))
+            ctx.strokePath()
+            ctx.setFillColor(Ink.brass.cgColor)
+            ctx.move(to: tip); ctx.addLine(to: CGPoint(x: tip.x - 20 * s, y: tip.y + 11 * s)); ctx.addLine(to: CGPoint(x: tip.x - 20 * s, y: tip.y - 11 * s))
+            ctx.fillPath()
+            ctx.setFillColor(Ink.fletch.cgColor)
+            for offset in [CGFloat(0), 13] {
+                let x = tip.x + (offset - 96) * s
+                ctx.move(to: CGPoint(x: x, y: tip.y + 12 * s)); ctx.addLine(to: CGPoint(x: x + 14 * s, y: tip.y))
+                ctx.addLine(to: CGPoint(x: x, y: tip.y - 12 * s)); ctx.addLine(to: CGPoint(x: x + 6 * s, y: tip.y))
+                ctx.fillPath()
+            }
+            text.draw(at: NSPoint(x: rect.minX + 16 + lead, y: textY))
+        case .tracer:
+            let path = ThemeArt.roundedPath(rect, radius: 8)
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: 16, color: Ink.phosphor.withAlphaComponent(0.3).cgColor)
+            ctx.addPath(path)
+            ctx.setFillColor(Ink.tracerPanel.cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+            ctx.addPath(ThemeArt.roundedPath(rect.insetBy(dx: 0.5, dy: 0.5), radius: 7.5))
+            ctx.setLineWidth(1)
+            ctx.setStrokeColor(Ink.phosphorMid.cgColor)
+            ctx.strokePath()
+            text.draw(at: NSPoint(x: rect.minX + 16, y: textY))
+            // Block cursor after the line.
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: 6, color: Ink.phosphor.withAlphaComponent(0.8).cgColor)
+            ctx.setFillColor(Ink.phosphor.cgColor)
+            ctx.fill(CGRect(x: rect.minX + 16 + textSize.width + 6, y: rect.midY - 7, width: 7, height: 14))
+            ctx.restoreGState()
+        case .pewpew:
+            ctx.addPath(ThemeArt.roundedPath(rect.offsetBy(dx: 5, dy: -5), radius: 11))
+            ctx.setFillColor(Ink.pewPink.cgColor)
+            ctx.fillPath()
+            ctx.addPath(ThemeArt.roundedPath(rect, radius: 11))
+            ctx.setFillColor(Ink.pewYellow.cgColor)
+            ctx.fillPath()
+            ctx.addPath(ThemeArt.roundedPath(rect.insetBy(dx: 1.5, dy: 1.5), radius: 9.5))
+            ctx.setLineWidth(3)
+            ctx.setStrokeColor(Ink.pewInk.cgColor)
+            ctx.strokePath()
+            // A small burst, as in the send animation.
+            ctx.saveGState()
+            ctx.translateBy(x: rect.minX + 18 + 11, y: rect.midY)
+            ctx.rotate(by: -0.12)
+            ctx.addPath(ThemeArt.burstPath(scale: 22.0 / 56.0))
+            ctx.setFillColor(Ink.pewPink.cgColor)
+            ctx.setStrokeColor(Ink.pewInk.cgColor)
+            ctx.setLineWidth(2)
+            ctx.setLineJoin(.miter)
+            ctx.drawPath(using: .fillStroke)
+            ctx.restoreGState()
+            text.draw(at: NSPoint(x: rect.minX + 18 + lead, y: textY))
         }
     }
 }
@@ -108,6 +245,8 @@ enum TextRecognizer {
 final class PinWindow: NSPanel {
     private static var open: [PinWindow] = []
     private let fileURL: URL
+    /// Shown by frames that label their pin, such as "PIN 03".
+    let number: Int
 
     static func pin(_ url: URL) {
         guard let image = NSImage(contentsOf: url) else { return }
@@ -116,41 +255,55 @@ final class PinWindow: NSPanel {
         window.makeKeyAndOrderFront(nil)
     }
 
-    init(fileURL: URL, image: NSImage) {
+    /// `number`: forces the pin number, for snapshots.
+    init(fileURL: URL, image: NSImage, number: Int? = nil) {
         self.fileURL = fileURL
+        // Running pin number: one more than the highest pin still open.
+        self.number = number ?? (PinWindow.open.map(\.number).max() ?? 0) + 1
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         var size = image.size
         let fit = min(1, screen.width * 0.5 / max(size.width, 1), screen.height * 0.5 / max(size.height, 1))
         size = NSSize(width: size.width * fit, height: size.height * fit)
         let style = Theme.palette.pinFrame
         let inset = PinFrameView.insets(for: style)
-        let imageSize = size
-        size = NSSize(width: size.width + inset.left + inset.right, height: size.height + inset.top + inset.bottom)
+        // Small captures get a frame big enough for its details; the image is centered in it.
+        let minImage = PinFrameView.minImageSize(for: style)
+        let imageSize = NSSize(width: max(size.width, minImage.width), height: max(size.height, minImage.height))
+        size = NSSize(width: imageSize.width + inset.left + inset.right, height: imageSize.height + inset.top + inset.bottom)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
         level = .floating
         isMovableByWindowBackground = true
-        hasShadow = true
+        hasShadow = !PinFrameView.drawsOwnShadow(style)
         backgroundColor = .clear
         isOpaque = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         contentAspectRatio = size
+        contentMinSize = NSSize(width: minImage.width + inset.left + inset.right,
+                                height: (minImage.width + inset.left + inset.right) * size.height / size.width)
         let view = PinImageView(frame: NSRect(origin: .zero, size: imageSize))
         view.image = image
         view.imageScaling = .scaleProportionallyUpOrDown
-        view.autoresizingMask = [.width, .height]
         view.wantsLayer = true
-        view.layer?.cornerRadius = [.plain: 12, .glass: 12, .metalBoard: 3, .crt: 10, .handheld: 5][style] ?? 12
+        view.layer?.cornerRadius = PinFrameView.imageCornerRadius(for: style)
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = style == .plain ? 1 : 0
         view.layer?.borderColor = NSColor.separatorColor.cgColor
         view.owner = self
-        let frameView = PinFrameView(frame: NSRect(origin: .zero, size: size), style: style, imageView: view)
+        let frameView = PinFrameView(frame: NSRect(origin: .zero, size: size), style: style, imageView: view, number: self.number)
+        frameView.onClose = { [weak self] in self?.closePin() }
+        frameView.onCopy = { [weak self] in self?.copyImage() }
+        frameView.onNudge = { [weak self] dx, dy in
+            guard let self else { return }
+            self.setFrameOrigin(NSPoint(x: self.frame.minX + dx, y: self.frame.minY + dy))
+        }
+        frameView.menuProvider = { [weak self] in self?.menu() ?? NSMenu() }
+        // The frame view has sized the image view by now.
         let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!, target: self, action: #selector(closeTapped))
         close.styleAsHoverControl()
         close.toolTip = "Close (Esc)"
-        close.frame = NSRect(x: 8, y: imageSize.height - 30, width: 22, height: 22)
+        close.frame = NSRect(x: 8, y: view.bounds.height - 30, width: 22, height: 22)
         close.autoresizingMask = [.maxXMargin, .minYMargin]
         close.isHidden = true
         view.addSubview(close)

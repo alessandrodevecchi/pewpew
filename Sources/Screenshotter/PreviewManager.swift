@@ -11,10 +11,18 @@ final class PreviewManager: PreviewPanelDelegate {
     private var editors: [EditorWindowController] = []
     private let margin: CGFloat = 16
     private let spacing: CGFloat = 10
+    private var themeObserver: NSObjectProtocol?
 
     init(store: CaptureStore, settings: @escaping () -> Settings) {
         self.store = store
         self.settings = settings
+        themeObserver = NotificationCenter.default.addObserver(forName: .themeChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.panels.forEach { $0.applyTheme() }
+                self.layout()
+            }
+        }
     }
 
     /// `near`: screen point where the capture ended, used when previews open next to it.
@@ -30,7 +38,9 @@ final class PreviewManager: PreviewPanelDelegate {
             panel.setFrameOrigin(origin)
         } else if settings().previewPlacement == .nearCapture, let point {
             panel.isDetached = true
-            panel.setFrameOrigin(freeOrigin(for: panel.frame.size, near: point))
+            // Placed by its card; the theme's margin around the card hangs outside.
+            let o = freeOrigin(for: panel.cardFrame.size, near: point)
+            panel.setFrameOrigin(NSPoint(x: o.x - panel.cardInsets.left, y: o.y - panel.cardInsets.bottom))
         }
         layout()
         panel.orderFrontRegardless()
@@ -51,7 +61,7 @@ final class PreviewManager: PreviewPanelDelegate {
         x = min(max(x, visible.minX + 8), visible.maxX - size.width - 8)
         y = min(max(y, visible.minY + 8), visible.maxY - size.height - 8)
         var candidate = NSPoint(x: x, y: y)
-        while panels.contains(where: { $0.isDetached && hypot($0.frame.minX - candidate.x, $0.frame.minY - candidate.y) < 12 }) {
+        while panels.contains(where: { $0.isDetached && hypot($0.cardFrame.minX - candidate.x, $0.cardFrame.minY - candidate.y) < 12 }) {
             candidate.x += 24
             candidate.y -= 24
         }
@@ -65,19 +75,22 @@ final class PreviewManager: PreviewPanelDelegate {
         let corner = settings().previewCorner
         var offset: CGFloat = 0
         for panel in panels.reversed() where !panel.isDetached {
+            // Corners and spacing are measured on the card; the theme's plates and glow
+            // around it hang into the margin.
             let size = panel.frame.size
+            let inset = panel.cardInsets
             let x: CGFloat
             switch corner {
-            case .bottomLeft, .topLeft: x = visible.minX + margin
-            case .bottomRight, .topRight: x = visible.maxX - margin - size.width
+            case .bottomLeft, .topLeft: x = visible.minX + margin - inset.left
+            case .bottomRight, .topRight: x = visible.maxX - margin - size.width + inset.right
             }
             let y: CGFloat
             switch corner {
-            case .bottomLeft, .bottomRight: y = visible.minY + margin + offset
-            case .topLeft, .topRight: y = visible.maxY - margin - size.height - offset
+            case .bottomLeft, .bottomRight: y = visible.minY + margin + offset - inset.bottom
+            case .topLeft, .topRight: y = visible.maxY - margin - size.height - offset + inset.top
             }
             panel.setFrameOrigin(NSPoint(x: x, y: y))
-            offset += size.height + spacing
+            offset += panel.cardFrame.height + spacing + inset.top
         }
     }
 
@@ -196,7 +209,7 @@ final class PreviewManager: PreviewPanelDelegate {
 
     /// `announce`: show a toast on success, for sends started away from the preview.
     private func previewDidRequestSend(_ panel: PreviewPanel, to terminal: String?, announce: Bool) {
-        if settings().sendAnimation { SendEffect.play(from: panel.frame) }
+        if settings().sendAnimation { SendEffect.play(from: panel.cardFrame) }
         HerdrSender.send(panel.fileURL, to: terminal) { [weak self] error in
             guard let self else { return }
             if let error {
