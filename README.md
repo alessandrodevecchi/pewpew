@@ -1,10 +1,16 @@
 # PewPew
 
-PewPew is a macOS menu bar app that takes a screenshot and shows it in a floating preview you can drag straight into any app: a terminal, Slack, an email or a browser. You don't need to save the capture first.
+**Screenshots go pew, so agents go brr.**
 
-Temporary captures live in `~/Library/Caches`, outside any app sandbox. Coding agents running in terminals can therefore read the image path they receive, without Full Disk Access.
+PewPew is a tiny macOS menu bar app for people who talk to coding agents all day. Grab a piece of the screen, and a floating preview pops up. Drag it into a terminal, Slack, an email or a browser. Or hit `⌘↩` and a laser carries it straight to your Herdr agent. Pew.
+
+<p align="center"><img src="docs/images/send.jpg" alt="A capture flying to the Herdr agent as a laser shot" width="720"></p>
+
+Captures stay on your Mac, in `~/Library/Caches`, outside any app sandbox. Agents running in a terminal can read the path they get, without Full Disk Access. No account, no cloud, no telemetry, and the whole app weighs less than 1 MB.
 
 **Status:** first working build, under manual testing.
+
+<p align="center"><img src="docs/images/preview.png" alt="The floating preview with its actions" width="420"></p>
 
 ## Documents
 
@@ -27,11 +33,19 @@ Each capture appears as a floating preview. Drag it into any app, or hover it fo
 - annotate and beautify (double-click), copy text, pin to screen;
 - move it with the grip at the top.
 
+<p align="center"><img src="docs/images/editor.jpg" alt="The editor with arrows, text and the action row" width="720"></p>
+
 In the editor, objects stay editable: pick the select tool (`V`) to move, reshape, recolor or delete them (`⌫`), and double-click text to change it. Crop (`C`) by dragging the edges. Drag the hand icon into any app to use the edited image directly.
 
 Shortcuts, save folder, retention, preview position and what happens after a capture are in Settings, from the menu bar icon.
 
 Settings also has five themes: System, Quiver, Nock, Tracer and PewPew. Each changes the previews, pins, toasts, settings, the editor toolbars, the menu bar icon and menu, and the animation played when a capture is sent to Herdr. "Try It" plays the animation.
+
+<p align="center"><img src="docs/images/themes.jpg" alt="The five themes side by side" width="900"></p>
+
+Pins keep a capture on top of everything, with its own send, copy and close buttons:
+
+<p align="center"><img src="docs/images/pin.png" alt="A pinned capture over a terminal" width="560"></p>
 
 ## Build
 
