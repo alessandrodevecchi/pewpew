@@ -35,6 +35,8 @@ enum Theme {
 
     static var palette: ThemePalette { current.palette }
     static var accent: NSColor { palette.accent?.nsColor ?? .controlAccentColor }
+    /// The accent for a surface in the given appearance: Nock's blue is brighter on dark glass.
+    static func accent(dark: Bool) -> NSColor { current == .nock && dark ? NSColor(hex: 0x0a84ff) : accent }
     static var surface: NSColor { palette.surface?.nsColor ?? .windowBackgroundColor }
     static var border: NSColor { palette.border?.nsColor ?? .separatorColor }
 

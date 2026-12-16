@@ -67,13 +67,13 @@ extension DebugSnapshot {
         pin.pressControlForSnapshot(0)
         write(view: pin.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-pressed.png"))
         if frame == .plain || frame == .glass || frame == .metalBoard {
-            let small = PinWindow(fileURL: sample, image: NSImage(size: NSSize(width: 60, height: 40)), number: 12)
+            let small = PinWindow(fileURL: sample, image: smallCapture(of: image), number: 12)
             write(view: small.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-min.png"))
         }
         if frame == .crt || frame == .handheld {
             pin.screenEffect = true
             write(view: pin.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-effect.png"))
-            let small = PinWindow(fileURL: sample, image: NSImage(size: NSSize(width: 60, height: 40)), number: 12)
+            let small = PinWindow(fileURL: sample, image: smallCapture(of: image), number: 12)
             write(view: small.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-min.png"))
         }
 
@@ -114,6 +114,17 @@ extension DebugSnapshot {
             for (row, width) in [CGFloat(250), 300, 180, 280, 220, 120].enumerated() {
                 NSRect(x: 24, y: size.height - 40 - CGFloat(row) * 26, width: width, height: 8).fill()
             }
+            return true
+        }
+    }
+
+    /// The top left corner of the sample at 60 by 40 pt, for the smallest pin.
+    private static func smallCapture(of image: NSImage) -> NSImage {
+        let size = NSSize(width: 60, height: 40)
+        return NSImage(size: size, flipped: false) { rect in
+            let side = min(image.size.width, 240)
+            let source = NSRect(x: 0, y: image.size.height - side * size.height / size.width, width: side, height: side * size.height / size.width)
+            image.draw(in: rect, from: source, operation: .copy, fraction: 1)
             return true
         }
     }

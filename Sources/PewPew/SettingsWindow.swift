@@ -270,6 +270,8 @@ final class SettingsWindowController: NSWindowController {
             // and the right column touches the window edge.
             columns.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -stack.edgeInsets.right).isActive = true
             statusLabel.widthAnchor.constraint(lessThanOrEqualTo: columns.widthAnchor).isActive = true
+            // The themed window is wider than System's: the line wraps at the columns' width.
+            statusLabel.preferredMaxLayoutWidth = 0
         } else {
             let grid = NSGridView(views: [
                 [label("Theme"), themeRow],
@@ -296,6 +298,7 @@ final class SettingsWindowController: NSWindowController {
             grid.rowSpacing = 12
             grid.columnSpacing = 10
             stack = NSStackView(views: [grid, statusLabel])
+            statusLabel.preferredMaxLayoutWidth = 520
             stack.spacing = 16
             stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
         }

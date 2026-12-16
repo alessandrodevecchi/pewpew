@@ -332,8 +332,11 @@ final class PinFrameView: NSView {
         ctx.fill(strip)
         let spots: [Spot] = [.send, .copy, .close]
         if let index = spots.firstIndex(where: { $0 == pressed }) {
-            ctx.setFillColor((dark ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.12)).cgColor)
-            ctx.fill(control(index))
+            // A capsule of its own inside the strip: a plain fill of the cell ends in a hard edge.
+            let cell = control(index).insetBy(dx: 2, dy: 3)
+            ctx.addPath(ThemeArt.roundedPath(cell, radius: cell.height / 2))
+            ctx.setFillColor((dark ? NSColor(white: 1, alpha: 0.18) : NSColor(white: 0, alpha: 0.12)).cgColor)
+            ctx.fillPath()
         }
         ctx.restoreGState()
         ctx.addPath(ThemeArt.roundedPath(strip.insetBy(dx: 0.5, dy: 0.5), radius: strip.height / 2 - 0.5))
@@ -349,7 +352,7 @@ final class PinFrameView: NSView {
             NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .semibold).applying(.init(paletteColors: [ink])))
         }
-        let images = [ThemeArt.sendGlyph(theme: theme, pointSize: size, weight: .semibold, color: Theme.accent),
+        let images = [ThemeArt.sendGlyph(theme: theme, pointSize: size, weight: .semibold, color: Theme.accent(dark: dark)),
                       symbol(onGlass ? "square.on.square" : "doc.on.doc"), symbol("xmark")]
         for (index, image) in images.enumerated() {
             guard let image else { continue }
@@ -822,12 +825,13 @@ final class PinFrameView: NSView {
         let base = CGRect(x: center.x - r, y: center.y - r - 3, width: r * 2, height: r * 2)
         ctx.setFillColor(Ink.pewInk.cgColor)
         ctx.fillEllipse(in: base)
-        let top = base.offsetBy(dx: 0, dy: down ? 1 : 3)
+        // Held down: the cap sinks onto its base and its pink deepens.
+        let top = base.offsetBy(dx: 0, dy: down ? 0.5 : 3)
         ctx.fillEllipse(in: top)
         let face = top.insetBy(dx: 3, dy: 3)
         ctx.saveGState()
         ctx.addEllipse(in: face); ctx.clip()
-        ctx.setFillColor(Ink.pewPink.cgColor)
+        ctx.setFillColor((down ? NSColor(hex: 0xd62a80) : Ink.pewPink).cgColor)
         ctx.fill(face)
         // Shaded lower rim and a glossy arc.
         ctx.setFillColor(NSColor(hex: 0xc81f73).cgColor)
@@ -837,7 +841,7 @@ final class PinFrameView: NSView {
         ctx.addArc(center: CGPoint(x: face.midX, y: face.midY), radius: face.width / 2 - 3.6, startAngle: .pi * 0.58, endAngle: .pi * 0.95, clockwise: false)
         ctx.setLineCap(.round)
         ctx.setLineWidth(2.4)
-        ctx.setStrokeColor(NSColor(hex: 0xffb3d9).cgColor)
+        ctx.setStrokeColor(NSColor(hex: 0xffb3d9, alpha: down ? 0.45 : 1).cgColor)
         ctx.strokePath()
         ctx.restoreGState()
 
@@ -934,7 +938,7 @@ final class PinFrameView: NSView {
         // Header: the pin mark, the title when there is room, then the control strip.
         let rowY = bounds.maxY - 10 - 8
         var x: CGFloat = 12
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [Theme.accent]))
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [Theme.accent(dark: dark)]))
         if let pin = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
             let s = pin.size
             pin.draw(in: NSRect(x: x, y: rowY - s.height / 2, width: s.width, height: s.height))
