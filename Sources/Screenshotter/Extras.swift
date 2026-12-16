@@ -10,7 +10,7 @@ enum Toast {
         panel?.orderOut(nil)
         let label = NSTextField(labelWithString: message)
         label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = .white
+        label.textColor = .labelColor
         label.sizeToFit()
         let size = NSSize(width: label.frame.width + 32, height: label.frame.height + 18)
         let p = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -18,11 +18,15 @@ enum Toast {
         p.backgroundColor = .clear
         p.isOpaque = false
         p.ignoresMouseEvents = true
+        p.hasShadow = true
         p.collectionBehavior = [.canJoinAllSpaces, .transient]
-        let box = NSView(frame: NSRect(origin: .zero, size: size))
+        let box = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        box.material = .hudWindow
+        box.state = .active
+        box.blendingMode = .behindWindow
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
         box.layer?.cornerRadius = size.height / 2
+        box.layer?.masksToBounds = true
         label.frame.origin = NSPoint(x: 16, y: 9)
         box.addSubview(label)
         p.contentView = box
@@ -30,7 +34,12 @@ enum Toast {
         if let f = screen?.visibleFrame {
             p.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.minY + 80))
         }
+        p.alphaValue = 0
         p.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.15
+            p.animator().alphaValue = 1
+        }
         panel = p
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
             guard panel === p else { return }
@@ -120,16 +129,16 @@ final class PinWindow: NSPanel {
         view.imageScaling = .scaleProportionallyUpOrDown
         view.autoresizingMask = [.width, .height]
         view.wantsLayer = true
-        view.layer?.cornerRadius = 6
+        view.layer?.cornerRadius = 12
+        view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = 1
-        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.3).cgColor
+        view.layer?.borderColor = NSColor.separatorColor.cgColor
         view.owner = self
         let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!, target: self, action: #selector(closeTapped))
-        close.bezelStyle = .circular
-        close.controlSize = .small
+        close.styleAsHoverControl()
         close.toolTip = "Close (Esc)"
-        close.frame = NSRect(x: 6, y: size.height - 28, width: 22, height: 22)
+        close.frame = NSRect(x: 8, y: size.height - 30, width: 22, height: 22)
         close.autoresizingMask = [.maxXMargin, .minYMargin]
         close.isHidden = true
         view.addSubview(close)
@@ -194,6 +203,11 @@ final class PinImageView: NSImageView {
 
     override func mouseEntered(with event: NSEvent) { closeButton?.isHidden = false }
     override func mouseExited(with event: NSEvent) { closeButton?.isHidden = true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.borderColor = NSColor.separatorColor.cgColor
+    }
 
     override var mouseDownCanMoveWindow: Bool { true }
 

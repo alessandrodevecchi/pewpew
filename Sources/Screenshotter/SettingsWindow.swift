@@ -21,7 +21,10 @@ final class HotkeyRecorderButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func refreshTitle() { title = hotkey?.displayString ?? "None" }
+    private func refreshTitle() {
+        title = hotkey?.displayString ?? "None"
+        contentTintColor = nil
+    }
 
     @objc func clearTapped() { clear() }
 
@@ -34,6 +37,7 @@ final class HotkeyRecorderButton: NSButton {
     @objc private func startRecording() {
         guard monitor == nil else { return }
         title = "Press keys… (Esc cancels, ⌫ removes)"
+        contentTintColor = .controlAccentColor
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Copy the plain values out: NSEvent is not Sendable.
             let keyCode = event.keyCode
@@ -109,6 +113,7 @@ final class SettingsWindowController: NSWindowController {
 
         folderLabel.stringValue = settings.saveFolder
         folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.textColor = .secondaryLabelColor
         folderLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
         let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseFolder))
         let folderRow = NSStackView(views: [folderLabel, choose])
@@ -169,12 +174,16 @@ final class SettingsWindowController: NSWindowController {
             [NSGridCell.emptyContentView, login],
         ])
         grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        // Groups: shortcuts, after capture, storage, previews, other options.
+        for row in [4, 5, 7, 10] { grid.row(at: row).topPadding = 10 }
         grid.rowSpacing = 12
         grid.columnSpacing = 10
 
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byWordWrapping
         statusLabel.maximumNumberOfLines = 3
+        statusLabel.preferredMaxLayoutWidth = 520
 
         let stack = NSStackView(views: [grid, statusLabel])
         stack.orientation = .vertical
@@ -192,6 +201,10 @@ final class SettingsWindowController: NSWindowController {
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         self.window?.contentView = content
+        content.layoutSubtreeIfNeeded()
+        // The fitting size can leave the widest row (after-capture checkboxes) clipped.
+        let fit = stack.fittingSize
+        self.window?.setContentSize(NSSize(width: max(fit.width, 640), height: fit.height))
     }
 
     @objc private func chooseFolder() {
@@ -226,7 +239,7 @@ final class SettingsWindowController: NSWindowController {
     /// Recorder plus a button that removes the shortcut.
     private func hotkeyRow(_ key: Hotkey?, _ apply: @escaping (inout Settings, Hotkey?) -> Void) -> NSView {
         let recorder = HotkeyRecorderButton(hotkey: key)
-        recorder.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
+        recorder.widthAnchor.constraint(equalToConstant: 250).isActive = true
         recorder.onChange = { [weak self] key in
             guard let self else { return }
             apply(&self.settings, key)

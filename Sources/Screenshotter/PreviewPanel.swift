@@ -55,7 +55,8 @@ final class PreviewPanel: NSPanel {
     static func thumbSize(for size: NSSize) -> NSSize {
         guard size.width > 0, size.height > 0 else { return maxThumb }
         let scale = min(maxThumb.width / size.width, maxThumb.height / size.height, 1)
-        return NSSize(width: max(120, (size.width * scale).rounded()), height: max(80, (size.height * scale).rounded()))
+        // Wide enough for the grip on the left and the four buttons on the right.
+        return NSSize(width: max(190, (size.width * scale).rounded()), height: max(90, (size.height * scale).rounded()))
     }
 
     func startAutoClose(after seconds: Int) {
@@ -107,11 +108,11 @@ final class PreviewContentView: NSView, NSDraggingSource {
         self.fileURL = fileURL
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        updateColors()
 
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
@@ -134,7 +135,7 @@ final class PreviewContentView: NSView, NSDraggingSource {
 
         tools.orientation = .horizontal
         tools.spacing = 6
-        tools.addArrangedSubview(makeButton("pencil.tip", tip: "Annotate and beautify (double-click)", action: #selector(editTapped)))
+        tools.addArrangedSubview(makeButton("pencil.tip.crop.circle", tip: "Annotate and beautify (double-click)", action: #selector(editTapped)))
         tools.addArrangedSubview(makeButton("text.viewfinder", tip: "Copy text (OCR)", action: #selector(ocrTapped)))
         tools.addArrangedSubview(makeButton("pin", tip: "Pin to screen", action: #selector(pinTapped)))
         tools.translatesAutoresizingMaskIntoConstraints = false
@@ -148,8 +149,8 @@ final class PreviewContentView: NSView, NSDraggingSource {
         }
         addSubview(grip)
         NSLayoutConstraint.activate([
-            grip.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            grip.centerXAnchor.constraint(equalTo: centerXAnchor),
+            grip.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            grip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             grip.widthAnchor.constraint(equalToConstant: 44),
             grip.heightAnchor.constraint(equalToConstant: 18),
             buttons.topAnchor.constraint(equalTo: topAnchor, constant: 6),
@@ -168,23 +169,46 @@ final class PreviewContentView: NSView, NSDraggingSource {
     private func makeButton(_ symbol: String, tip: String, action: Selector) -> NSButton {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage()
         let button = NSButton(image: image, target: self, action: action)
-        button.bezelStyle = .circular
+        button.styleAsHoverControl()
         button.toolTip = tip
-        button.controlSize = .small
         return button
     }
 
+    private func updateColors() {
+        layer?.borderColor = NSColor.separatorColor.cgColor
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    func showHoverControlsForSnapshot() {
+        for v in [buttons, tools, grip] as [NSView] { v.isHidden = false; v.alphaValue = 1 }
+    }
+
+    private func setHoverControls(visible: Bool) {
+        let views: [NSView] = [buttons, tools, grip]
+        if visible { views.forEach { $0.alphaValue = 0; $0.isHidden = false } }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            for v in views where !(v === grip && grip.isDragging) { v.animator().alphaValue = visible ? 1 : 0 }
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !visible else { return }
+                for v in views where v.alphaValue == 0 { v.isHidden = true }
+            }
+        })
+    }
+
     override func mouseEntered(with event: NSEvent) {
-        buttons.isHidden = false
-        tools.isHidden = false
-        grip.isHidden = false
+        setHoverControls(visible: true)
         panel?.cancelAutoClose()
     }
 
     override func mouseExited(with event: NSEvent) {
-        buttons.isHidden = true
-        tools.isHidden = true
-        if !grip.isDragging { grip.isHidden = true }
+        setHoverControls(visible: false)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -326,5 +350,19 @@ final class MoveGripView: NSView {
         isDragging = false
         let p = NSEvent.mouseLocation
         if hypot(p.x - start.x, p.y - start.y) > 2 { onMoved?() }
+    }
+}
+
+extension NSButton {
+    /// Small round button shown over a capture: Liquid Glass on macOS 26, circular before.
+    @MainActor func styleAsHoverControl() {
+        controlSize = .small
+        symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+        if #available(macOS 26.0, *) {
+            bezelStyle = .glass
+            borderShape = .circle
+        } else {
+            bezelStyle = .circular
+        }
     }
 }

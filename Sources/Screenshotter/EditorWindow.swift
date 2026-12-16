@@ -27,6 +27,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private let shadowCheck = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
     private let expandCheck = NSButton(checkboxWithTitle: "Grow canvas", target: nil, action: nil)
     private var lastBackgroundIndex = 0
+    private var deleteButton: NSButton?
     private var exported: (state: EditorState, beautify: BeautifyOptions, url: URL)?
 
     init?(fileURL: URL, store: CaptureStore, onFinish: @escaping (URL, EditorExport) -> Void, onClose: @escaping () -> Void) {
@@ -67,7 +68,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         toolControl.segmentCount = EditorTool.allCases.count
         toolControl.trackingMode = .selectOne
         for tool in EditorTool.allCases {
-            toolControl.setImage(NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.title), forSegment: tool.rawValue)
+            let image = NSImage(systemSymbolName: tool.symbol, accessibilityDescription: tool.title)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+            toolControl.setImage(image, forSegment: tool.rawValue)
             toolControl.setToolTip(tool.title, forSegment: tool.rawValue)
             toolControl.setWidth(32, forSegment: tool.rawValue)
         }
@@ -82,7 +85,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             let b = NSButton(image: Self.swatch(color, selected: false), target: self, action: #selector(swatchTapped(_:)))
             b.isBordered = false
             b.tag = i
-            b.toolTip = "Color"
+            b.toolTip = Self.colorNames[i]
+            b.setAccessibilityLabel(Self.colorNames[i])
             b.setButtonType(.momentaryChange)
             swatches.append(b)
             palette.addArrangedSubview(b)
@@ -99,6 +103,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         fillPopup.target = self
         fillPopup.action = #selector(fillChanged)
 
+        fillPopup.bezelStyle = .toolbar
+        widthPopup.bezelStyle = .toolbar
         widthPopup.addItems(withTitles: ["Thin", "Medium", "Thick"])
         widthPopup.selectItem(at: 1)
         widthPopup.target = self
@@ -107,6 +113,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let undo = iconButton("arrow.uturn.backward", tip: "Undo (⌘Z)", action: #selector(undoTapped))
         let redo = iconButton("arrow.uturn.forward", tip: "Redo (⇧⌘Z)", action: #selector(redoTapped))
         let delete = iconButton("trash", tip: "Delete the selected object (⌫)", action: #selector(deleteTapped))
+        delete.isEnabled = false
+        deleteButton = delete
 
         backgroundPopup.addItems(withTitles: BeautifyBackground.allCases.map(\.title))
         backgroundPopup.target = self
@@ -115,7 +123,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             control.target = self
             control.action = #selector(beautifyChanged)
             control.widthAnchor.constraint(equalToConstant: 70).isActive = true
+            control.controlSize = .small
         }
+        shadowCheck.controlSize = .small
+        expandCheck.controlSize = .small
+        backgroundPopup.controlSize = .small
         cornerSlider.toolTip = "Rounded corners"
         paddingSlider.toolTip = "Padding"
         shadowCheck.state = .on
@@ -130,22 +142,29 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let copy = NSButton(title: "Copy", target: self, action: #selector(copyTapped))
         copy.keyEquivalent = "c"
         copy.keyEquivalentModifierMask = .command
+        copy.controlSize = .large
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelTapped))
+        cancel.controlSize = .large
         let done = NSButton(title: "Done", target: self, action: #selector(doneTapped))
         done.keyEquivalent = "\r"
         done.keyEquivalentModifierMask = .command
         done.toolTip = "Done (⌘↩)"
         done.bezelColor = .controlAccentColor
+        done.controlSize = .large
 
         let tools = NSStackView(views: [toolControl, palette, NSTextField(labelWithString: "Fill"), fillPopup, widthPopup, undo, redo, delete])
         tools.spacing = 8
         tools.setCustomSpacing(14, after: toolControl)
         tools.setCustomSpacing(14, after: palette)
 
+        let backgroundLabel = NSTextField(labelWithString: "Background")
+        backgroundLabel.controlSize = .small
+        backgroundLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        backgroundLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         let beautify = NSStackView(views: [
-            NSTextField(labelWithString: "Background"), backgroundPopup,
-            NSTextField(labelWithString: "Corners"), cornerSlider,
-            NSTextField(labelWithString: "Padding"), paddingSlider, shadowCheck, expandCheck,
+            backgroundLabel, backgroundPopup,
+            symbolLabel("rectangle.roundedtop", tip: "Rounded corners"), cornerSlider,
+            symbolLabel("square.dashed", tip: "Padding"), paddingSlider, shadowCheck, expandCheck,
         ])
         beautify.spacing = 6
         let spacer = NSView()
@@ -192,13 +211,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private func iconButton(_ symbol: String, tip: String, action: Selector) -> NSButton {
         let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
         b.toolTip = tip
-        b.bezelStyle = .rounded
+        b.bezelStyle = .toolbar
         return b
     }
 
-    static func swatch(_ c: RGBA?, selected: Bool, size: CGFloat = 18) -> NSImage {
+    private func symbolLabel(_ symbol: String, tip: String) -> NSImageView {
+        let view = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!)
+        view.toolTip = tip
+        view.contentTintColor = .secondaryLabelColor
+        return view
+    }
+
+    static let colorNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink", "Black", "Gray", "White"]
+
+    static func swatch(_ c: RGBA?, selected: Bool, size: CGFloat = 22) -> NSImage {
         NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: size > 16 ? 4 : 2, dy: size > 16 ? 4 : 2))
             if let c {
                 NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a).setFill()
                 circle.fill()
@@ -214,9 +242,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             circle.lineWidth = 1
             circle.stroke()
             if selected {
-                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
+                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
                 NSColor.controlAccentColor.setStroke()
-                ring.lineWidth = 1.5
+                ring.lineWidth = 2
                 ring.stroke()
             }
             return true
@@ -263,6 +291,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func selectionChanged(_ a: Annotation?) {
+        deleteButton?.isEnabled = a != nil
         guard let a else { return }
         canvas.style.color = a.color
         canvas.style.fill = a.fill
@@ -400,11 +429,12 @@ final class DragOutView: NSView, NSDraggingSource {
         self.provider = provider
         super.init(frame: NSRect(x: 0, y: 0, width: 34, height: 26))
         wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.separatorColor.cgColor
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
         toolTip = "Drag the edited image into any app"
-        let icon = NSImageView(image: NSImage(systemSymbolName: "hand.draw", accessibilityDescription: "Drag out")!)
+        updateFill()
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        let icon = NSImageView(image: NSImage(systemSymbolName: "square.and.arrow.up.on.square", accessibilityDescription: "Drag out")!)
         icon.frame = bounds.insetBy(dx: 7, dy: 4)
         icon.autoresizingMask = [.width, .height]
         addSubview(icon)
@@ -413,6 +443,21 @@ final class DragOutView: NSView, NSDraggingSource {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    private var hovering = false { didSet { updateFill() } }
+
+    private func updateFill() {
+        layer?.backgroundColor = (hovering ? NSColor.tertiaryLabelColor : NSColor.quaternaryLabelColor).cgColor
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateFill()
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseDown(with event: NSEvent) { NSCursor.closedHand.set() }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 

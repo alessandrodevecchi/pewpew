@@ -4,6 +4,7 @@ import AppKit
 // `swift run`).
 MainActor.assumeIsolated {
     let app = NSApplication.shared
+    if DebugSnapshot.runIfRequested() { exit(0) }
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

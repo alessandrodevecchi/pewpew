@@ -12,7 +12,7 @@ enum EditorTool: Int, CaseIterable {
         case .line: return "line.diagonal"
         case .rectangle: return "rectangle"
         case .ellipse: return "circle"
-        case .text: return "textformat"
+        case .text: return "character.textbox"
         case .highlight: return "highlighter"
         case .pixelate: return "mosaic"
         case .counter: return "1.circle"
@@ -132,8 +132,16 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         self.state = EditorState(crop: ImageComposer.fullRect(base), annotations: [])
         super.init(frame: .zero)
         wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
         layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
-        layer?.cornerRadius = 6
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -299,21 +307,43 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
-    private static let checkerColor: NSColor = {
+    /// Transparency pattern, darker in Dark Mode.
+    private static let checkerColor = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return checker(light: dark ? 0.30 : 0.88, dark: dark ? 0.22 : 0.72)
+    }
+
+    private static func checker(light: CGFloat, dark: CGFloat) -> NSColor {
         let size = NSSize(width: 16, height: 16)
         let image = NSImage(size: size, flipped: false) { _ in
-            NSColor(white: 0.85, alpha: 1).setFill()
+            NSColor(white: light, alpha: 1).setFill()
             NSRect(origin: .zero, size: size).fill()
-            NSColor(white: 0.7, alpha: 1).setFill()
+            NSColor(white: dark, alpha: 1).setFill()
             NSRect(x: 0, y: 0, width: 8, height: 8).fill()
             NSRect(x: 8, y: 8, width: 8, height: 8).fill()
             return true
         }
         return NSColor(patternImage: image)
-    }()
+    }
+
+    /// Dark under-stroke then a light stroke, so outlines read on white and on black captures.
+    private func strokeOutlined(_ path: NSBezierPath, width: CGFloat, color: NSColor = .white, dash: [CGFloat]? = nil) {
+        let under = path.copy() as! NSBezierPath
+        under.lineWidth = width + 1.5
+        NSColor.black.withAlphaComponent(0.4).setStroke()
+        under.stroke()
+        path.lineWidth = width
+        if let dash { path.setLineDash(dash, count: dash.count, phase: 0) }
+        color.setStroke()
+        path.stroke()
+    }
 
     private func drawSelection(_ a: Annotation, _ l: Layout) {
         let frame = viewRect(a.bounds, l).insetBy(dx: -4, dy: -4)
+        let white = NSBezierPath(rect: frame)
+        white.lineWidth = 2
+        NSColor.white.withAlphaComponent(0.9).setStroke()
+        white.stroke()
         let path = NSBezierPath(rect: frame)
         path.lineWidth = 1
         path.setLineDash([4, 3], count: 2, phase: 0)
@@ -325,8 +355,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private func drawHandle(at p: CGPoint) {
         let r = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
         let circle = NSBezierPath(ovalIn: r)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 2
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+        shadow.set()
         NSColor.white.setFill()
         circle.fill()
+        NSGraphicsContext.restoreGraphicsState()
         NSColor.controlAccentColor.setStroke()
         circle.lineWidth = 2
         circle.stroke()
@@ -338,10 +374,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         dim.append(NSBezierPath(rect: crop).reversed)
         NSColor.black.withAlphaComponent(0.55).setFill()
         dim.fill()
-        let border = NSBezierPath(rect: crop)
-        border.lineWidth = 2
-        NSColor.white.setStroke()
-        border.stroke()
+        strokeOutlined(NSBezierPath(rect: crop), width: 1.5)
         let thirds = NSBezierPath()
         for i in 1...2 {
             let x = crop.minX + crop.width * CGFloat(i) / 3
@@ -349,9 +382,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             thirds.move(to: CGPoint(x: x, y: crop.minY)); thirds.line(to: CGPoint(x: x, y: crop.maxY))
             thirds.move(to: CGPoint(x: crop.minX, y: y)); thirds.line(to: CGPoint(x: crop.maxX, y: y))
         }
-        thirds.lineWidth = 0.5
-        NSColor.white.withAlphaComponent(0.5).setStroke()
-        thirds.stroke()
+        strokeOutlined(thirds, width: 0.5, color: NSColor.white.withAlphaComponent(0.7))
         for p in cropHandles(state.crop) { drawHandle(at: viewPoint(p, l)) }
     }
 
