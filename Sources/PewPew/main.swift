@@ -2,6 +2,9 @@ import AppKit
 
 // Menu bar app: no Dock icon (LSUIElement in Info.plist, accessory policy here for
 // `swift run`).
+// Started by the app itself to recognize text in a capture (see TextRecognizer).
+if TextRecognizer.isRequested() { TextRecognizer.runChild() }
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     #if DEBUG
