@@ -2,8 +2,11 @@
 // The mode comes from window.__pewpewMode, set by the background just before:
 // - "element": hover highlights the element under the pointer. ArrowUp selects the
 //   parent, ArrowDown goes back to the child. Click or Enter captures, Esc cancels.
-// - "area": drag a rectangle over the page. Esc cancels.
+// - "area": drag a rectangle. The wheel, or the pointer at an edge, scrolls while
+//   dragging. Esc cancels.
 // - "page": captures the whole page at once.
+// While a capture scrolls, a click stops it and keeps what is captured so far; Esc
+// cancels it.
 (async () => {
   if (window.__pewpewPicker) return;
   window.__pewpewPicker = true;
@@ -14,19 +17,45 @@
     padding: 0,
     scrollContent: true,
     afterCapture: "app",
+    maxLength: 10000,
   });
 
   // MARK: Geometry
 
   const isPage = (el) => el === document.documentElement || el === document.body;
+  const root = () => document.scrollingElement || document.documentElement;
 
-  // An element with its own scrollbar, captured with all of its content.
-  function scrollsInside(el) {
-    if (!settings.scrollContent || isPage(el)) return false;
+  // An element with its own scrollbar and content hidden behind it.
+  function scrolls(el) {
     const s = getComputedStyle(el);
     const y = /(auto|scroll|overlay)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1;
     const x = /(auto|scroll|overlay)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1;
     return x || y;
+  }
+
+  // An element captured with all of its content.
+  function scrollsInside(el) {
+    return settings.scrollContent && !isPage(el) && scrolls(el);
+  }
+
+  // The element that scrolls the page's content, or null when the document does.
+  // Some sites, such as LinkedIn, keep the document still and scroll a large element
+  // inside it instead.
+  function mainScroller() {
+    if (root().scrollHeight > innerHeight + 1) return null;
+    let best = null;
+    let bestArea = innerWidth * innerHeight * 0.3;
+    for (const el of [document.body, ...document.body.querySelectorAll("*")]) {
+      if (el.scrollHeight <= el.clientHeight + 1 || !scrolls(el)) continue;
+      const r = el.getBoundingClientRect();
+      const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
+      const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+      if (w > 0 && h > 0 && w * h > bestArea) {
+        best = el;
+        bestArea = w * h;
+      }
+    }
+    return best;
   }
 
   function isPinned(el) {
@@ -36,59 +65,65 @@
     return false;
   }
 
-  // What is captured, per axis, in page coordinates:
-  // start: page position of the first captured pixel; length: captured length;
+  // What is captured, per axis:
+  // start: page position of the element's visible area (or of the first pixel);
+  // origin: content offset, inside the element's own scroll area, of the first pixel;
+  // length: captured length;
   // client: visible length of the element's own scroll area (= length when it has none);
   // inner: how far the element itself scrolls (0 when it has none).
+  // pinned: the page scroll does not move it, so the page is not scrolled.
+
+  // The content of a scrolling element, from `from` (content offset) and `size` long.
+  function contentAxes(el, from = { x: 0, y: 0 }, size = null) {
+    const r = el.getBoundingClientRect();
+    return {
+      x: {
+        start: r.left + scrollX + el.clientLeft,
+        origin: from.x,
+        length: size ? size.w : el.scrollWidth,
+        client: el.clientWidth,
+        inner: el.scrollWidth - el.clientWidth,
+      },
+      y: {
+        start: r.top + scrollY + el.clientTop,
+        origin: from.y,
+        length: size ? size.h : el.scrollHeight,
+        client: el.clientHeight,
+        inner: el.scrollHeight - el.clientHeight,
+      },
+      pinned: isPinned(el),
+    };
+  }
+
+  // A plain rectangle in page coordinates.
+  function boxAxes(x, y, w, h, pinned = false) {
+    return {
+      pinned,
+      x: { start: x, origin: 0, length: w, client: w, inner: 0 },
+      y: { start: y, origin: 0, length: h, client: h, inner: 0 },
+    };
+  }
+
   function axes(el) {
     const r = el.getBoundingClientRect();
     if (isPage(el)) {
-      const root = document.scrollingElement || document.documentElement;
-      return {
-        x: { start: 0, length: root.scrollWidth, client: root.scrollWidth, inner: 0 },
-        y: { start: 0, length: root.scrollHeight, client: root.scrollHeight, inner: 0 },
-      };
+      return boxAxes(0, 0, root().scrollWidth, root().scrollHeight);
     }
-    if (scrollsInside(el)) {
-      return {
-        x: {
-          start: r.left + scrollX + el.clientLeft,
-          length: el.scrollWidth,
-          client: el.clientWidth,
-          inner: el.scrollWidth - el.clientWidth,
-        },
-        y: {
-          start: r.top + scrollY + el.clientTop,
-          length: el.scrollHeight,
-          client: el.clientHeight,
-          inner: el.scrollHeight - el.clientHeight,
-        },
-        pinned: isPinned(el),
-      };
-    }
+    if (scrollsInside(el)) return contentAxes(el);
     if (isPinned(el)) {
-      // Inside a fixed panel, such as a dialog: the page scroll does not move it, so it
-      // is captured as it is on screen.
-      const x0 = Math.max(0, r.left),
-        y0 = Math.max(0, r.top);
-      const w = Math.min(innerWidth, r.right) - x0,
-        h = Math.min(innerHeight, r.bottom) - y0;
-      return {
-        pinned: true,
-        x: { start: x0 + scrollX, length: w, client: w, inner: 0 },
-        y: { start: y0 + scrollY, length: h, client: h, inner: 0 },
-      };
+      // Inside a fixed panel, such as a dialog: captured as it is on screen.
+      const x0 = Math.max(0, r.left);
+      const y0 = Math.max(0, r.top);
+      const w = Math.min(innerWidth, r.right) - x0;
+      const h = Math.min(innerHeight, r.bottom) - y0;
+      return boxAxes(x0 + scrollX, y0 + scrollY, w, h, true);
     }
     const pad = Number(settings.padding) || 0;
-    const root = document.scrollingElement || document.documentElement;
     const x0 = Math.max(0, r.left + scrollX - pad);
     const y0 = Math.max(0, r.top + scrollY - pad);
-    const x1 = Math.min(root.scrollWidth, r.right + scrollX + pad);
-    const y1 = Math.min(root.scrollHeight, r.bottom + scrollY + pad);
-    return {
-      x: { start: x0, length: x1 - x0, client: x1 - x0, inner: 0 },
-      y: { start: y0, length: y1 - y0, client: y1 - y0, inner: 0 },
-    };
+    const x1 = Math.min(root().scrollWidth, r.right + scrollX + pad);
+    const y1 = Math.min(root().scrollHeight, r.bottom + scrollY + pad);
+    return boxAxes(x0, y0, x1 - x0, y1 - y0);
   }
 
   function captureSize(el) {
@@ -107,47 +142,72 @@
       img.src = src;
     });
 
+  class Cancelled extends Error {}
+
   // Content at `offset` along one axis: the element's own scroll area moves first, as
   // far as it goes, then the page. Returns the page position of that content.
   function pagePoint(axis, offset) {
-    return axis.start + (offset - Math.min(offset, axis.inner));
+    const c = axis.origin + offset;
+    return axis.start + (c - Math.min(c, axis.inner));
+  }
+
+  // Visible length, from `offset`, of the element's own scroll area once scrolled.
+  function visibleIn(axis, offset) {
+    const c = axis.origin + offset;
+    return axis.client - (c - Math.min(c, axis.inner));
   }
 
   // Captures the axes `a` in tiles. For each tile the element's own scroll area and the
   // page move so the tile is on screen, as a tab screenshot shows only what is on
-  // screen. With an element, fixed and sticky elements outside it are hidden; an area
-  // (el null) is captured as it is.
-  async function stitch(a, el) {
+  // screen. With `el`, fixed and sticky elements outside it are hidden (sticky ones
+  // inside it too when it takes several tiles). `grow`, when given, returns the current
+  // height: pages that load more content while scrolling are followed, up to the
+  // maximum length.
+  async function stitch(a, el, grow = null) {
+    const max = Number(settings.maxLength) || Infinity;
+    a.x.length = Math.min(a.x.length, max);
+    a.y.length = Math.min(a.y.length, max);
     const start = { x: scrollX, y: scrollY, ex: el?.scrollLeft, ey: el?.scrollTop };
     const tiled = a.x.length > innerWidth || a.y.length > innerHeight || a.x.inner || a.y.inner;
     const hidden = [];
     let canvas, ctx, scale, out;
+    let stopped = false;
+    let cancelled = false;
+    const onPress = (e) => {
+      swallow(e);
+      if (e.type === "pointerdown") stopped = true;
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      swallow(e);
+      cancelled = true;
+    };
+    const pressed = ["pointerdown", "mousedown", "mouseup", "click"];
+    for (const t of pressed) addEventListener(t, onPress, true);
+    addEventListener("keydown", onKey, true);
+    let y = 0;
     try {
       if (el && settings.hideFloating) hideFloating(el, tiled, hidden);
-      for (let y = 0; y < a.y.length - 0.5;) {
+      while (y < a.y.length - 0.5 && !(stopped && y > 0)) {
         let rowHeight = 0;
         for (let x = 0; x < a.x.length - 0.5;) {
-          if (a.x.inner) el.scrollLeft = Math.min(x, a.x.inner);
-          if (a.y.inner) el.scrollTop = Math.min(y, a.y.inner);
+          if (cancelled) throw new Cancelled();
+          if (a.x.inner) el.scrollLeft = Math.min(a.x.origin + x, a.x.inner);
+          if (a.y.inner) el.scrollTop = Math.min(a.y.origin + y, a.y.inner);
           if (!a.pinned) scrollTo(pagePoint(a.x, x), pagePoint(a.y, y));
           await frames();
           // Where the tile is now on screen and how much of it is visible.
           const atX = pagePoint(a.x, x) - scrollX;
           const atY = pagePoint(a.y, y) - scrollY;
-          const w = Math.min(
-            a.x.length - x,
-            a.x.client - (x - Math.min(x, a.x.inner)),
-            innerWidth - atX,
-          );
-          const h = Math.min(
-            a.y.length - y,
-            a.y.client - (y - Math.min(y, a.y.inner)),
-            innerHeight - atY,
-          );
+          const w = Math.min(a.x.length - x, visibleIn(a.x, x), innerWidth - atX);
+          const h = Math.min(a.y.length - y, visibleIn(a.y, y), innerHeight - atY);
           if (w <= 0 || h <= 0 || atX < 0 || atY < 0) {
             throw new Error("the capture could not be scrolled into view");
           }
-          const shot = await loadImage(await chrome.runtime.sendMessage({ type: "pewpew-shot" }));
+          const progress = Math.round((100 * y) / a.y.length);
+          const data = await chrome.runtime.sendMessage({ type: "pewpew-shot", progress });
+          if (cancelled) throw new Cancelled();
+          const shot = await loadImage(data);
           if (!canvas) {
             scale = shot.width / innerWidth; // screen pixels per CSS pixel, zoom included
             out = fitCanvas(a.x.length * scale, a.y.length * scale);
@@ -163,8 +223,32 @@
           rowHeight = h;
         }
         y += rowHeight;
+        if (grow && y >= a.y.length - 0.5) {
+          // At the bottom, pages that load more content usually start now: wait up to a
+          // second for it, then extend the capture and its canvas.
+          let height = Math.min(grow(), max);
+          for (let i = 0; i < 10 && height <= a.y.length + 0.5 && !stopped && !cancelled; i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            height = Math.min(grow(), max);
+          }
+          if (height > a.y.length + 0.5 && !stopped && !cancelled) {
+            canvas = grown(canvas, Math.round(height * scale * out));
+            ctx = canvas.getContext("2d");
+            // Stops at Chrome's canvas limit.
+            a.y.length = Math.min(height, canvas.height / (scale * out));
+            // A scrolling element scrolls further; the document's box gets taller.
+            if (a.y.inner) a.y.inner = el.scrollHeight - el.clientHeight;
+            else a.y.client = a.y.length;
+          }
+        }
       }
+    } catch (e) {
+      if (!(e instanceof Cancelled)) throw e;
+      chrome.runtime.sendMessage({ type: "pewpew-cancel" });
+      return;
     } finally {
+      for (const t of pressed) removeEventListener(t, onPress, true);
+      removeEventListener("keydown", onKey, true);
       for (const [node, value, priority] of hidden) {
         node.style.setProperty("visibility", value, priority);
       }
@@ -174,8 +258,26 @@
       }
       scrollTo(start.x, start.y);
     }
+    // Stopped by a click: keep the rows captured so far.
+    if (y < a.y.length - 0.5) {
+      const part = document.createElement("canvas");
+      part.width = canvas.width;
+      part.height = Math.round(y * scale * out);
+      part.getContext("2d").drawImage(canvas, 0, 0);
+      canvas = part;
+    }
     const png = canvas.toDataURL("image/png").split(",")[1];
     chrome.runtime.sendMessage({ type: "pewpew-send", png, action: settings.afterCapture });
+  }
+
+  // A taller copy of `canvas`. The scale chosen for the first height is kept, so the
+  // height stops at Chrome's canvas limit.
+  function grown(canvas, height) {
+    const next = document.createElement("canvas");
+    next.width = canvas.width;
+    next.height = Math.min(height, 32767, Math.floor(268e6 / canvas.width));
+    next.getContext("2d").drawImage(canvas, 0, 0);
+    return next;
   }
 
   // Chrome refuses canvases over 32767 pixels on a side or about 268 million pixels:
@@ -184,9 +286,9 @@
     return Math.min(1, 32767 / w, 32767 / h, Math.sqrt(268e6 / (w * h)));
   }
 
-  // Fixed elements are always hidden. Sticky ones outside the picked element are too;
-  // sticky ones inside it only when the capture takes several tiles, where they would
-  // repeat on each tile.
+  // Fixed elements are always hidden. Sticky ones outside the target are too; sticky
+  // ones inside it only when the capture takes several tiles, where they would repeat
+  // on each tile.
   function hideFloating(target, tiled, hidden) {
     for (const node of document.querySelectorAll("body *")) {
       if (node.contains(target)) continue;
@@ -204,6 +306,8 @@
     }
   }
 
+  // MARK: Overlay
+
   const accent = "#ffe600";
   const ink = "#6a12b8";
   const fixed = "position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;";
@@ -220,10 +324,10 @@
   }
 
   // The page must not react to the clicks of the capture.
-  const swallow = (e) => {
+  function swallow(e) {
     e.preventDefault();
     e.stopPropagation();
-  };
+  }
   const swallowed = ["mousedown", "mouseup", "pointerdown", "pointerup", "contextmenu", "click"];
 
   const done = () => {
@@ -342,66 +446,166 @@
 
   // MARK: Area mode
 
-  // A rectangle dragged over the visible part of the page, captured as it is on
-  // screen: nothing is hidden.
+  // A rectangle dragged over the page. It can grow past the window: the wheel scrolls
+  // while dragging, and so does the pointer held at an edge. The scroll happens in the
+  // scrolling element under the pointer, or in the page.
   function startArea() {
     const shade = document.createElement("div");
     const rect = document.createElement("div");
     const label = document.createElement("div");
-    const hint = makeHint("PewPew  ·  drag an area  ·  Esc cancel");
-    shade.style.cssText =
-      fixed + "inset:0;pointer-events:auto;cursor:crosshair;background:rgba(20,0,40,.28);";
+    const hint = makeHint("PewPew  ·  drag an area, scroll to extend it  ·  Esc cancel");
+    const dim = "rgba(20,0,40,.28)";
+    shade.style.cssText = fixed + `inset:0;pointer-events:auto;cursor:crosshair;background:${dim};`;
     rect.style.cssText =
       fixed +
       `display:none;outline:2px solid ${accent};outline-offset:-1px;` +
-      "box-shadow:0 0 0 100vmax rgba(20,0,40,.28);";
+      `box-shadow:0 0 0 100vmax ${dim};`;
     label.style.cssText = fixed + chip + "display:none;";
-    document.documentElement.append(shade, rect, label, hint);
+    const ours = [shade, rect, label, hint];
+    document.documentElement.append(...ours);
 
-    // Pointer events: the page's mouse events are swallowed, and cancelling pointerdown
-    // also suppresses the mouse events that follow it.
-    let from = null;
-    let area = null;
+    let scroller = null; // element scrolled while dragging; null for the page
+    let from = null; // drag start, in the scroller's content coordinates
+    let pointer = null; // last pointer position, in window coordinates
+    let area = null; // { x, y, w, h } in the scroller's content coordinates
+    let edgeLoop = 0;
+
+    // The scrolling element under a window point, or null for the page.
+    function scrollerAt(x, y) {
+      for (const node of document.elementsFromPoint(x, y)) {
+        if (ours.includes(node)) continue;
+        for (let n = node; n && !isPage(n); n = n.parentElement) {
+          if (scrolls(n)) return n;
+        }
+        break;
+      }
+      return root().scrollHeight > innerHeight + 1 ? null : mainScroller();
+    }
+
+    // The scroller's visible area, in window coordinates.
+    function view(s) {
+      if (!s) return { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+      const r = s.getBoundingClientRect();
+      const left = Math.max(0, r.left + s.clientLeft);
+      const top = Math.max(0, r.top + s.clientTop);
+      return {
+        left,
+        top,
+        right: Math.min(innerWidth, r.left + s.clientLeft + s.clientWidth),
+        bottom: Math.min(innerHeight, r.top + s.clientTop + s.clientHeight),
+      };
+    }
+
+    // Window point to the scroller's content coordinates, and back.
+    function toContent(s, p) {
+      if (!s) return { x: p.x + scrollX, y: p.y + scrollY };
+      const r = s.getBoundingClientRect();
+      return {
+        x: p.x - r.left - s.clientLeft + s.scrollLeft,
+        y: p.y - r.top - s.clientTop + s.scrollTop,
+      };
+    }
+    function toWindow(s, c) {
+      if (!s) return { x: c.x - scrollX, y: c.y - scrollY };
+      const r = s.getBoundingClientRect();
+      return {
+        x: c.x + r.left + s.clientLeft - s.scrollLeft,
+        y: c.y + r.top + s.clientTop - s.scrollTop,
+      };
+    }
+
+    function update() {
+      if (!from || !pointer) return;
+      const v = view(scroller);
+      const p = {
+        x: Math.max(v.left, Math.min(v.right, pointer.x)),
+        y: Math.max(v.top, Math.min(v.bottom, pointer.y)),
+      };
+      const to = toContent(scroller, p);
+      const x = Math.max(0, Math.min(from.x, to.x));
+      const y = Math.max(0, Math.min(from.y, to.y));
+      area = { x, y, w: Math.max(from.x, to.x) - x, h: Math.max(from.y, to.y) - y };
+      // Drawn clipped to the visible area; the label gives the whole size.
+      const tl = toWindow(scroller, { x, y });
+      const left = Math.max(v.left, tl.x);
+      const top = Math.max(v.top, tl.y);
+      const right = Math.min(v.right, tl.x + area.w);
+      const bottom = Math.min(v.bottom, tl.y + area.h);
+      Object.assign(rect.style, {
+        display: "block",
+        left: `${left}px`,
+        top: `${top}px`,
+        width: `${Math.max(0, right - left)}px`,
+        height: `${Math.max(0, bottom - top)}px`,
+      });
+      label.textContent = `${Math.round(area.w)}×${Math.round(area.h)}`;
+      Object.assign(label.style, {
+        display: "block",
+        left: `${left}px`,
+        top: `${top > 22 ? top - 20 : Math.min(bottom + 4, innerHeight - 20)}px`,
+      });
+    }
+
+    // The pointer held near an edge scrolls, faster the closer it is.
+    function edgeScroll() {
+      if (!from || !pointer) return;
+      const v = view(scroller);
+      const zone = 28;
+      const speed = (d) => Math.round(Math.min(1, Math.max(0, (zone - d) / zone)) * 24);
+      const dy = speed(v.bottom - pointer.y) - speed(pointer.y - v.top);
+      const dx = speed(v.right - pointer.x) - speed(pointer.x - v.left);
+      if (dx || dy) {
+        if (scroller) scroller.scrollBy(dx, dy);
+        else scrollBy(dx, dy);
+        update();
+      }
+      edgeLoop = requestAnimationFrame(edgeScroll);
+    }
 
     function onDown(e) {
       if (e.button !== 0) return;
-      from = { x: e.clientX, y: e.clientY };
+      pointer = { x: e.clientX, y: e.clientY };
+      scroller = scrollerAt(e.clientX, e.clientY);
+      from = toContent(scroller, pointer);
       shade.style.background = "transparent";
+      edgeLoop = requestAnimationFrame(edgeScroll);
     }
     function onMove(e) {
-      if (!from) return;
-      const x = Math.max(0, Math.min(from.x, e.clientX));
-      const y = Math.max(0, Math.min(from.y, e.clientY));
-      const w = Math.min(innerWidth, Math.max(from.x, e.clientX)) - x;
-      const h = Math.min(innerHeight, Math.max(from.y, e.clientY)) - y;
-      area = { x, y, w, h };
-      Object.assign(rect.style, {
-        display: "block",
-        left: `${x}px`,
-        top: `${y}px`,
-        width: `${w}px`,
-        height: `${h}px`,
-      });
-      label.textContent = `${Math.round(w)}×${Math.round(h)}`;
-      Object.assign(label.style, {
-        display: "block",
-        left: `${x}px`,
-        top: `${y > 22 ? y - 20 : Math.min(y + h + 4, innerHeight - 20)}px`,
-      });
+      pointer = { x: e.clientX, y: e.clientY };
+      update();
+    }
+    function onWheel(e) {
+      // The shade covers the page, so the wheel is passed on by hand: to the element
+      // being dragged in, or to the one under the pointer.
+      e.preventDefault();
+      const s = from ? scroller : scrollerAt(e.clientX, e.clientY);
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
+      if (s) s.scrollBy(e.deltaX * unit, e.deltaY * unit);
+      else scrollBy(e.deltaX * unit, e.deltaY * unit);
     }
     function onUp() {
       if (!from) return;
       from = null;
       stop();
       if (!area || area.w < 4 || area.h < 4) return done();
-      const a = {
-        pinned: true,
-        x: { start: area.x + scrollX, length: area.w, client: area.w, inner: 0 },
-        y: { start: area.y + scrollY, length: area.h, client: area.h, inner: 0 },
-      };
+      const v = view(scroller);
+      const tl = toWindow(scroller, area);
+      const onScreen =
+        tl.x >= v.left - 0.5 &&
+        tl.y >= v.top - 0.5 &&
+        tl.x + area.w <= v.right + 0.5 &&
+        tl.y + area.h <= v.bottom + 0.5;
+      // On screen as a whole: captured as it is, without scrolling or hiding anything.
+      // Otherwise in tiles, scrolling the element or the page.
+      const a = onScreen
+        ? boxAxes(tl.x + scrollX, tl.y + scrollY, area.w, area.h, true)
+        : scroller
+          ? contentAxes(scroller, area, area)
+          : boxAxes(area.x, area.y, area.w, area.h);
+      const target = onScreen ? null : scroller || document.documentElement;
       // Two frames so the overlay is gone from the screenshot.
       frames()
-        .then(() => stitch(a, null))
+        .then(() => stitch(a, target))
         .catch(report)
         .finally(done);
     }
@@ -413,26 +617,35 @@
       done();
     }
     function stop() {
+      cancelAnimationFrame(edgeLoop);
       for (const t of swallowed) removeEventListener(t, swallow, true);
       removeEventListener("pointerdown", onDown, true);
       removeEventListener("pointermove", onMove, true);
       removeEventListener("pointerup", onUp, true);
+      removeEventListener("wheel", onWheel, { capture: true });
+      removeEventListener("scroll", update, true);
       removeEventListener("keydown", onKey, true);
-      shade.remove();
-      rect.remove();
-      label.remove();
-      hint.remove();
+      for (const node of ours) node.remove();
     }
+    // Pointer events: the page's mouse events are swallowed, and cancelling pointerdown
+    // also suppresses the mouse events that follow it.
     addEventListener("pointerdown", onDown, true);
     addEventListener("pointermove", onMove, true);
     addEventListener("pointerup", onUp, true);
+    addEventListener("wheel", onWheel, { capture: true, passive: false });
+    addEventListener("scroll", update, true);
     addEventListener("keydown", onKey, true);
     for (const t of swallowed) addEventListener(t, swallow, true);
   }
 
   if (mode === "page") {
-    const root = document.documentElement;
-    stitch(axes(root), root).catch(report).finally(done);
+    // The whole document, or the content of the element that scrolls instead of it.
+    const scroller = mainScroller();
+    const target = scroller || document.documentElement;
+    const height = scroller ? () => scroller.scrollHeight : () => root().scrollHeight;
+    stitch(scroller ? contentAxes(scroller) : axes(target), target, height)
+      .catch(report)
+      .finally(done);
   } else if (mode === "area") {
     startArea();
   } else {

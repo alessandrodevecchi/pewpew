@@ -1,5 +1,5 @@
 // Options page: settings are saved as soon as they change, in chrome.storage.sync.
-const DEFAULTS = { hideFloating: true, padding: 0, scrollContent: true, afterCapture: "app" };
+const DEFAULTS = { hideFloating: true, padding: 0, scrollContent: true, afterCapture: "app", maxLength: 10000 };
 const $ = (id) => document.getElementById(id);
 
 async function load() {
@@ -7,6 +7,7 @@ async function load() {
   $("hideFloating").checked = s.hideFloating;
   $("scrollContent").checked = s.scrollContent;
   $("padding").value = String(s.padding);
+  $("maxLength").value = String(s.maxLength);
   $("afterCapture").value = s.afterCapture;
   const keys = await shortcuts();
   const rows = [{ command: "_execute_action", label: "Open the menu" }, ...CAPTURES];
@@ -31,6 +32,7 @@ async function save() {
     hideFloating: $("hideFloating").checked,
     scrollContent: $("scrollContent").checked,
     padding: Number($("padding").value),
+    maxLength: Math.max(0, Math.round(Number($("maxLength").value) || 0)),
     afterCapture: $("afterCapture").value,
   });
   $("saved").textContent = "Saved.";
@@ -55,7 +57,7 @@ async function check() {
   }
 }
 
-for (const id of ["hideFloating", "scrollContent", "padding", "afterCapture"]) {
+for (const id of ["hideFloating", "scrollContent", "padding", "maxLength", "afterCapture"]) {
   $(id).addEventListener("change", save);
 }
 $("check").addEventListener("click", check);

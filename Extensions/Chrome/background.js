@@ -46,6 +46,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (!sender.tab) return;
   if (msg?.type === "pewpew-shot") {
+    if (msg.progress != null) progress(sender.tab.id, msg.progress);
     shot(sender.tab).then(reply, (e) => {
       flag(sender.tab.id, e.message);
       reply(null);
@@ -54,6 +55,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg?.type === "pewpew-send") send(sender.tab, msg.png, msg.action);
   if (msg?.type === "pewpew-error") flag(sender.tab.id, msg.message);
+  if (msg?.type === "pewpew-cancel") chrome.action.setBadgeText({ tabId: sender.tab.id, text: "" });
 });
 
 async function shot(tab) {
@@ -78,6 +80,13 @@ async function send(tab, png, action = "app") {
   } catch (e) {
     flag(tab.id, e.message);
   }
+}
+
+// Percentage of a long capture done, on the toolbar button.
+function progress(tabId, percent) {
+  chrome.action.setBadgeBackgroundColor({ tabId, color: "#6a12b8" });
+  chrome.action.setBadgeTextColor?.({ tabId, color: "#ffe600" });
+  chrome.action.setBadgeText({ tabId, text: `${percent}%` });
 }
 
 function flag(tabId, message) {

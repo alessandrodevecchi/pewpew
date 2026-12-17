@@ -34,11 +34,17 @@ The menu itself has no shortcut by default; set one in `chrome://extensions/shor
 
 ### Area
 
-Drag a rectangle over the visible part of the page. `Esc` cancels.
+Drag a rectangle over the page. While dragging, the wheel scrolls, and so does the pointer held at an edge, so the area can be taller than the window. It scrolls the element under the pointer, such as a feed, or the page. `Esc` cancels.
 
 ### Full page
 
 The page is captured from top to bottom in tiles, while it scrolls. Fixed and sticky elements are hidden, so headers do not repeat.
+
+On sites that scroll an element instead of the page, such as LinkedIn, the content of that element is captured. Pages that load more content while scrolling are followed up to the maximum length set in the options, 10000 page pixels by default.
+
+### During a long capture
+
+The toolbar button shows the progress. A click stops the capture and keeps what is captured so far; `Esc` cancels it.
 
 ### How elements are captured
 
@@ -57,6 +63,7 @@ Right-click the toolbar button and choose Options, or open the extension's detai
 - whether fixed and sticky elements are hidden;
 - whether scrolling elements are captured with all of their content;
 - a margin of page content around the element;
+- the maximum length of a capture, in height and width;
 - what happens after the capture: PewPew's own after-capture settings, or the editor.
 
 It also shows the shortcuts, with a link to change them, and checks the connection to PewPew.
