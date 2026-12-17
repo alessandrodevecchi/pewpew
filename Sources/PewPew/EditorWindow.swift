@@ -22,6 +22,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private let fillPopup = ChromePopUpButton()
     private let widthPopup = ChromePopUpButton()
     private let backgroundPopup = ChromePopUpButton()
+    private let framePopup = ChromePopUpButton()
     private let cornerSlider = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let paddingSlider = NSSlider(value: 0.08, minValue: 0.02, maxValue: 0.25, target: nil, action: nil)
     private let shadowCheck = ChromeButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
@@ -42,14 +43,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1400, height: 900)
         let pointSize = NSSize(width: CGFloat(image.width) * 72 / dpi, height: CGFloat(image.height) * 72 / dpi)
         let fit = min(1, (screen.width * 0.8) / max(pointSize.width, 1), (screen.height * 0.7) / max(pointSize.height, 1))
-        let canvasSize = NSSize(width: max(940, pointSize.width * fit + 120), height: max(380, pointSize.height * fit + 120))
+        let canvasSize = NSSize(width: max(1058, pointSize.width * fit + 120), height: max(380, pointSize.height * fit + 120))
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: canvasSize.width + 32, height: canvasSize.height + 110),
             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Edit \(fileURL.deletingPathExtension().lastPathComponent)"
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 980, height: 460)
+        window.minSize = NSSize(width: 1090, height: 460)
         super.init(window: window)
         window.delegate = self
         buildUI()
@@ -110,6 +111,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         backgroundPopup.addItems(withTitles: BeautifyBackground.allCases.map(\.title))
         backgroundPopup.target = self
         backgroundPopup.action = #selector(backgroundChanged)
+        framePopup.addItems(withTitles: BeautifyFrame.allCases.map(\.title))
+        framePopup.target = self
+        framePopup.action = #selector(beautifyChanged)
+        framePopup.controlSize = .small
+        framePopup.toolTip = "Frame: draws a pin frame around the capture"
         for control in [cornerSlider, paddingSlider] {
             control.target = self
             control.action = #selector(beautifyChanged)
@@ -162,7 +168,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         backgroundLabel.role = .caption
         backgroundLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         let beautify = NSStackView(views: [
-            backgroundLabel, backgroundPopup,
+            backgroundLabel, backgroundPopup, symbolLabel("photo.artframe", tip: "Frame"), framePopup,
             symbolLabel("rectangle.roundedtop", tip: "Rounded corners"), cornerSlider,
             symbolLabel("square.dashed", tip: "Padding"), paddingSlider, shadowCheck, expandCheck,
         ])
@@ -219,7 +225,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         canvas.onSelectionChanged = { [weak self] a in self?.selectionChanged(a) }
         canvas.onCancel = { [weak self] in self?.close() }
         canvas.onDone = { [weak self] in self?.doneTapped() }
-        for popup in [fillPopup, widthPopup, backgroundPopup] { popup.refreshChrome() }
+        for popup in [fillPopup, widthPopup, backgroundPopup, framePopup] { popup.refreshChrome() }
         applyTheme()
     }
 
@@ -427,7 +433,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             padding: CGFloat(paddingSlider.doubleValue),
             cornerRadius: CGFloat(cornerSlider.doubleValue) * shorter * 0.08,
             shadow: shadowCheck.state == .on,
-            autoExpand: expandCheck.state == .on)
+            autoExpand: expandCheck.state == .on,
+            frame: BeautifyFrame.allCases[framePopup.indexOfSelectedItem],
+            frameScale: dpi / 72)
         window?.makeFirstResponder(canvas)
     }
 

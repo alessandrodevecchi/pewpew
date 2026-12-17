@@ -37,6 +37,9 @@ final class PinFrameView: NSView {
         }
     }
     var menuProvider: (() -> NSMenu)?
+    /// The pin number labels ("PIN 01 · ON TOP", "Pin Nº 1"). Off when the frame is drawn into
+    /// an exported image.
+    var showsLabels = true
 
     private var overlay: PinOverlayView?
     private var glass: NSVisualEffectView?
@@ -551,7 +554,7 @@ final class PinFrameView: NSView {
                           ?? NSFont.systemFont(ofSize: 12).fontDescriptor, size: 12) ?? NSFont.systemFont(ofSize: 12),
             .foregroundColor: NSColor(hex: 0x1e0f05, alpha: 0.78), .kern: 0.3,
         ])
-        if sheet.minX + 4 + brand.size().width < control(0).minX - 10 {
+        if showsLabels, sheet.minX + 4 + brand.size().width < control(0).minX - 10 {
             let at = NSPoint(x: sheet.minX + 4, y: control(0).midY - brand.size().height / 2)
             NSAttributedString(string: brand.string, attributes: brand.attributes(at: 0, effectiveRange: nil)
                 .merging([.foregroundColor: NSColor(hex: 0xffdfb0, alpha: 0.22)]) { _, new in new }).draw(at: NSPoint(x: at.x + 0.4, y: at.y - 0.8))
@@ -656,7 +659,7 @@ final class PinFrameView: NSView {
         ])
         let room = crtKnob(0).minX - 14 - (socket.maxX + 9)
         let text = label.size().width <= room ? label : NSAttributedString(string: String(format: "PIN %02d", number), attributes: label.attributes(at: 0, effectiveRange: nil))
-        if text.size().width <= room { text.draw(at: NSPoint(x: socket.maxX + 9, y: y - text.size().height / 2)) }
+        if showsLabels, text.size().width <= room { text.draw(at: NSPoint(x: socket.maxX + 9, y: y - text.size().height / 2)) }
 
         let knobs: [(Spot, String, CGFloat)] = [(.knobSend, "SEND", 1.57), (.knobCopy, "COPY", 2.3), (.knobClose, "CLOSE", 0.8)]
         for (index, (spot, name, angle)) in knobs.enumerated() {
@@ -784,8 +787,10 @@ final class PinFrameView: NSView {
         let left = NSAttributedString(string: String(format: "PIN %02d", number), attributes: attributes)
         let right = NSAttributedString(string: "ON TOP", attributes: attributes)
         let labelY = bezel.minY + 8
-        left.draw(at: NSPoint(x: screen.minX, y: labelY))
-        right.draw(at: NSPoint(x: screen.maxX - right.size().width, y: labelY))
+        if showsLabels {
+            left.draw(at: NSPoint(x: screen.minX, y: labelY))
+            right.draw(at: NSPoint(x: screen.maxX - right.size().width, y: labelY))
+        }
 
         drawDpad(ctx)
         // Start and select: the left pill switches the LCD's pixel grid, the right one the slim body.
