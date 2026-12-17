@@ -44,6 +44,27 @@ public enum BeautifyBackground: String, Codable, CaseIterable, Sendable {
     public var hasPadding: Bool { self != .none }
 }
 
+/// A pin frame drawn around a beautified capture, as the pins draw it.
+public enum BeautifyFrame: String, Codable, CaseIterable, Sendable {
+    case none, handheld, handheldGrid, slimHandheld, slimHandheldGrid, crt, crtScanlines, board
+
+    public var title: String {
+        switch self {
+        case .none: return "None"
+        case .handheld: return "Handheld"
+        case .handheldGrid: return "Handheld Grid"
+        case .slimHandheld: return "Slim"
+        case .slimHandheldGrid: return "Slim Grid"
+        case .crt: return "CRT"
+        case .crtScanlines: return "CRT Lines"
+        case .board: return "Board"
+        }
+    }
+
+    /// Whether the frame's screen effect is on: the pixel grid or the scanlines.
+    public var hasScreenEffect: Bool { self == .handheldGrid || self == .slimHandheldGrid || self == .crtScanlines }
+}
+
 public struct BeautifyOptions: Codable, Equatable, Sendable {
     public var background: BeautifyBackground
     /// Padding around the capture, as a fraction of its shorter side.
@@ -53,14 +74,19 @@ public struct BeautifyOptions: Codable, Equatable, Sendable {
     public var shadow: Bool
     /// Grow the canvas when an annotation reaches past its edge.
     public var autoExpand: Bool
+    public var frame: BeautifyFrame
+    /// Image pixels per point of the frame: 2 for a Retina capture.
+    public var frameScale: CGFloat
 
     public init(background: BeautifyBackground = .none, padding: CGFloat = 0.08, cornerRadius: CGFloat = 0,
-                shadow: Bool = true, autoExpand: Bool = false) {
+                shadow: Bool = true, autoExpand: Bool = false, frame: BeautifyFrame = .none, frameScale: CGFloat = 2) {
         self.background = background
         self.padding = padding
         self.cornerRadius = cornerRadius
         self.shadow = shadow
         self.autoExpand = autoExpand
+        self.frame = frame
+        self.frameScale = frameScale
     }
 
     public static let plain = BeautifyOptions()
@@ -80,12 +106,22 @@ public struct EdgeInsets: Equatable, Sendable {
 
 /// A rendered image and the offset that maps annotation coordinates (pixels of the original
 /// capture) into it: `output = point + offset`.
-public struct Composition {
+public struct Composition: @unchecked Sendable {
     public let image: CGImage
     public let offset: CGPoint
+
+    public init(image: CGImage, offset: CGPoint) {
+        self.image = image
+        self.offset = offset
+    }
 }
 
 public enum ImageComposer {
+    /// Draws a pin frame around an image. Set by the app, which owns the frame art; it returns
+    /// the framed image and where the image's bottom left corner sits in it. Called on the
+    /// main thread.
+    nonisolated(unsafe) public static var frameRenderer: ((CGImage, BeautifyFrame, CGFloat) -> Composition?)?
+
     /// The final image: the cropped capture with its background, then the annotations on top.
     /// Annotations may extend into the padding.
     public static func compose(base: CGImage, crop: CGRect? = nil, annotations: [Annotation],
@@ -138,11 +174,11 @@ public enum ImageComposer {
                              backgroundImage: CGImage?) -> Composition? {
         let crop = crop.integral.intersection(fullRect(base))
         guard !crop.isNull, crop.width >= 1, crop.height >= 1 else { return nil }
-        let offset = CGPoint(x: insets.left - crop.minX, y: insets.bottom - crop.minY)
-        if crop == fullRect(base), insets.isZero, o.cornerRadius == 0 {
+        var offset = CGPoint(x: insets.left - crop.minX, y: insets.bottom - crop.minY)
+        if crop == fullRect(base), insets.isZero, o.cornerRadius == 0, o.frame == .none {
             return Composition(image: base, offset: offset)
         }
-        let content: CGImage
+        var content: CGImage
         if crop == fullRect(base) {
             content = base
         } else {
@@ -150,8 +186,16 @@ public enum ImageComposer {
             guard let c = base.cropping(to: flipped) else { return nil }
             content = c
         }
-        let outW = Int(crop.width + insets.left + insets.right)
-        let outH = Int(crop.height + insets.bottom + insets.top)
+        // A frame takes the place of the rounded corners: it has its own shape.
+        var framed: Composition?
+        if o.frame != .none, let renderer = frameRenderer, let made = renderer(content, o.frame, o.frameScale) {
+            framed = made
+            content = made.image
+        }
+        let size = CGSize(width: content.width, height: content.height)
+        if let framed { offset.x += framed.offset.x; offset.y += framed.offset.y }
+        let outW = Int(size.width + insets.left + insets.right)
+        let outH = Int(size.height + insets.bottom + insets.top)
         guard let ctx = makeContext(width: outW, height: outH) else { return nil }
         let all = CGRect(x: 0, y: 0, width: outW, height: outH)
 
@@ -166,7 +210,19 @@ public enum ImageComposer {
             }
         }
 
-        let rect = CGRect(x: insets.left, y: insets.bottom, width: crop.width, height: crop.height)
+        let rect = CGRect(x: insets.left, y: insets.bottom, width: size.width, height: size.height)
+        if framed != nil {
+            // The frame's own outline casts the shadow.
+            ctx.saveGState()
+            if o.shadow, o.background.hasPadding {
+                let pad = max(min(insets.left, insets.bottom, insets.right, insets.top), 8)
+                ctx.setShadow(offset: CGSize(width: 0, height: -pad * 0.15), blur: pad * 0.45, color: RGBA(0, 0, 0, 0.35).cgColor)
+            }
+            ctx.draw(content, in: rect)
+            ctx.restoreGState()
+            guard let image = ctx.makeImage() else { return nil }
+            return Composition(image: image, offset: offset)
+        }
         let radius = min(o.cornerRadius, min(crop.width, crop.height) / 2)
         let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         if o.shadow, o.background.hasPadding {

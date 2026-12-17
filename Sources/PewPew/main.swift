@@ -9,6 +9,7 @@ if TextRecognizer.isRequested() { TextRecognizer.runChild() }
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
+    BeautifyFrames.install()
     #if DEBUG
     if DebugSnapshot.runIfRequested() { exit(0) }
     #endif

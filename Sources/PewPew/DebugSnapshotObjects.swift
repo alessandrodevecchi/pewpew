@@ -11,6 +11,19 @@ extension DebugSnapshot {
         PinWindow.settings = { .default }
         PinWindow.storeScreenEffect = { _ in }
         PinWindow.storeSlim = { _ in }
+        // Beautify frames, as the editor exports them.
+        if let base = ImageComposer.loadImage(sample) {
+            let small = ImageComposer.loadImage(sample).flatMap { $0.cropping(to: CGRect(x: 0, y: 0, width: 300, height: 140)) }
+            for frame in BeautifyFrame.allCases where frame != .none {
+                let options = BeautifyOptions(background: .sunset, frame: frame)
+                if let image = ImageComposer.compose(base: base, annotations: [], beautify: options) {
+                    try? ImageComposer.writePNG(image, to: dir.appendingPathComponent("frame-\(frame.rawValue).png"))
+                }
+                if let small, let image = ImageComposer.compose(base: small, annotations: [], beautify: BeautifyOptions(frame: frame)) {
+                    try? ImageComposer.writePNG(image, to: dir.appendingPathComponent("frame-\(frame.rawValue)-small.png"))
+                }
+            }
+        }
         for theme in AppTheme.allCases {
             Theme.current = theme
             NSApp.appearance = NSAppearance(named: .aqua)

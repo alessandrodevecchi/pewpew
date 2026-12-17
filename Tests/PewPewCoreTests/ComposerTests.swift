@@ -33,6 +33,25 @@ import Testing
         #expect(abs(l.y + r.y) < 0.001) // symmetric around the shaft
     }
 
+    @Test func frameWrapsTheCaptureAndShiftsTheOffset() {
+        let previous = ImageComposer.frameRenderer
+        defer { ImageComposer.frameRenderer = previous }
+        // A fake frame: 10 px wider and 30 px taller, the image 4 px from the left and 20 px from the bottom.
+        ImageComposer.frameRenderer = { image, _, _ in
+            let ctx = ImageComposer.makeContext(width: image.width + 10, height: image.height + 30)!
+            ctx.setFillColor(RGBA(0, 0, 1).cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: image.width + 10, height: image.height + 30))
+            ctx.draw(image, in: CGRect(x: 4, y: 20, width: image.width, height: image.height))
+            return Composition(image: ctx.makeImage()!, offset: CGPoint(x: 4, y: 20))
+        }
+        let base = solid(20, 10, RGBA(1, 0, 0))
+        let out = ImageComposer.compose(base: base, crop: nil, annotations: [], beautify: BeautifyOptions(frame: .handheld))!
+        #expect(out.image.width == 30 && out.image.height == 40)
+        #expect(out.offset == CGPoint(x: 4, y: 20))
+        #expect(pixel(out.image, 5, 40 - 21) == [255, 0, 0, 255]) // inside the image
+        #expect(pixel(out.image, 1, 1) == [0, 0, 255, 255]) // the frame
+    }
+
     @Test func noAnnotationsAndPlainBeautifyReturnsInput() {
         let base = solid(10, 10, .white)
         let out = ImageComposer.compose(base: base, annotations: [], beautify: .plain)

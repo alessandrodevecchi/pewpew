@@ -32,6 +32,8 @@ Each capture appears as a floating preview. Drag it into any app, or hover it fo
 
 In the editor, objects stay editable: pick the select tool (`V`) to move, reshape, recolor or delete them (`⌫`), and double-click text to change it. Crop (`C`) by dragging the edges. Drag the hand icon into any app to use the edited image directly.
 
+The bottom row beautifies the image: a background with padding, rounded corners and a shadow, or one of the pin frames around it (handheld, slim handheld, CRT, board), with or without the pixel grid or scanlines. The frame is saved into the image.
+
 Shortcuts, save folder, retention, preview position and what happens after a capture are in Settings, from the menu bar icon.
 
 Settings also has five themes: System, Quiver, Nock, Tracer and PewPew. Each changes the previews, pins, toasts, settings, the editor toolbars, the menu bar icon and menu, and the animation played when a capture is sent to Herdr. "Try It" plays the animation.
