@@ -69,6 +69,7 @@ From the first manual test (2026-12-16):
 - 2026-12-15: build our own app instead of forking. Snapzy has about 311k lines of Swift and Capso about 56k, mostly features this project does not need, and both need full Xcode to build. Both confirmed the approach: no sandbox, plain file URL drag.
 - 2026-12-15: v0.1 captures with `screencapture -i` for the native selection UI; ScreenCaptureKit only if it proves too slow.
 - 2026-12-15: AppKit only, no SwiftUI: the Command Line Tools lack the SwiftUI macro plugin.
+- 2026-12-17: images open in the editor with Finder's "Open With". Not done for now: a shortcut for the image selected in Finder. Two ways were considered: a macOS Service (no permission, shortcut set in System Settings) or a PewPew hotkey that asks Finder for the selection (needs the Automation permission).
 - 2026-12-16: the app is named PewPew, with the PewPew theme as default and the other four themes kept. The bundle id becomes `dev.pewpew.app`; on first launch the app copies the old settings and moves the unsaved captures from `dev.screenshotter.app`. Logo: one blaster firing a yellow and a cyan bolt, with pixel sparks; menu bar icon: the same blaster. The other concepts are kept outside the repository.
 - 2026-12-16: release builds are stripped, optimized for size, and leave out the snapshot mode; symbols go to a dSYM next to the build.
 - 2026-12-16: `v0.1.0` tagged locally before themes, as a known-good point to return to.

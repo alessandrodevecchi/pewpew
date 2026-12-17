@@ -36,6 +36,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try? fm.moveItem(at: old, to: store.directory)
     }
 
+    /// "Open With › PewPew" in the Finder: each image opens in the editor. Exports go to
+    /// the captures folder, so the original file is never changed.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { previews.edit(url) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         migrateFromScreenshotter()
         settings = settingsStore.load()
