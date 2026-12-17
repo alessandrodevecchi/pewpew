@@ -877,12 +877,12 @@ final class PinFrameView: NSView {
         // Hard pink shadow, closer than the full body's.
         ctx.saveGState()
         ctx.translateBy(x: 4, y: -4)
-        ctx.addPath(ThemeArt.roundedPath(body, topLeft: 13, topRight: 13, bottomRight: 19, bottomLeft: 13))
+        ctx.addPath(ThemeArt.roundedPath(body, topLeft: 13, topRight: 13, bottomRight: 13, bottomLeft: 13))
         ctx.setFillColor(Ink.pewPink.cgColor)
         ctx.fillPath()
         ctx.restoreGState()
 
-        let shell = ThemeArt.roundedPath(body.insetBy(dx: 1.5, dy: 1.5), topLeft: 12, topRight: 12, bottomRight: 18, bottomLeft: 12)
+        let shell = ThemeArt.roundedPath(body.insetBy(dx: 1.5, dy: 1.5), topLeft: 12, topRight: 12, bottomRight: 12, bottomLeft: 12)
         ctx.saveGState()
         ctx.addPath(shell)
         ctx.clip()
@@ -890,7 +890,7 @@ final class PinFrameView: NSView {
         ctx.fill(body)
         ThemeArt.linearGradient(ctx, colors: [NSColor(hex: 0xfff9b8, alpha: 0.4), NSColor(hex: 0xfff9b8, alpha: 0), NSColor(hex: 0xe59a00, alpha: 0.36)],
                                 locations: [0, 0.38, 1], from: CGPoint(x: body.minX, y: body.maxY), to: CGPoint(x: body.maxX, y: body.minY))
-        let lip = ThemeArt.roundedPath(body.insetBy(dx: 5, dy: 5), topLeft: 8, topRight: 8, bottomRight: 14, bottomLeft: 8)
+        let lip = ThemeArt.roundedPath(body.insetBy(dx: 5, dy: 5), topLeft: 8, topRight: 8, bottomRight: 8, bottomLeft: 8)
         ctx.saveGState()
         ctx.addPath(lip)
         ctx.setLineWidth(1.5)
@@ -906,7 +906,7 @@ final class PinFrameView: NSView {
         ctx.strokePath()
 
         let bezel = slimBezel
-        let bezelPath = ThemeArt.roundedPath(bezel, topLeft: 6, topRight: 6, bottomRight: 12, bottomLeft: 6)
+        let bezelPath = ThemeArt.roundedPath(bezel, topLeft: 6, topRight: 6, bottomRight: 6, bottomLeft: 6)
         ctx.saveGState()
         ctx.addPath(bezelPath)
         ctx.clip()
@@ -917,7 +917,7 @@ final class PinFrameView: NSView {
         ctx.restoreGState()
         ctx.saveGState()
         ctx.clip(to: CGRect(x: bezel.minX - 3, y: bezel.minY - 3, width: bezel.width + 6, height: 10))
-        ctx.addPath(ThemeArt.roundedPath(bezel.insetBy(dx: -1, dy: -1), topLeft: 7, topRight: 7, bottomRight: 13, bottomLeft: 7))
+        ctx.addPath(ThemeArt.roundedPath(bezel.insetBy(dx: -1, dy: -1), topLeft: 7, topRight: 7, bottomRight: 7, bottomLeft: 7))
         ctx.setLineWidth(1.2)
         ctx.setStrokeColor(NSColor(hex: 0xfffbd0, alpha: 0.9).cgColor)
         ctx.strokePath()
