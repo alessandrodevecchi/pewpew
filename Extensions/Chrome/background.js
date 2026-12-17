@@ -1,30 +1,49 @@
-// Starts the element picker and hands the captured PNG to the PewPew app through
-// Chrome native messaging (host "dev.pewpew.app", installed by
+// Runs the captures chosen in the popup or by shortcut, and hands each PNG to the
+// PewPew app through Chrome native messaging (host "dev.pewpew.app", installed by
 // Scripts/install-chrome-host.sh).
 const HOST = "dev.pewpew.app";
+const MODES = ["element", "page", "visible", "area"];
 
-async function startPicker(tab) {
-  if (!tab?.id) return;
+// mode: "element", "page" or "area" run picker.js in the page; "visible" takes one
+// screenshot of what is on screen.
+async function run(mode, tab) {
+  if (!tab?.id || !MODES.includes(mode)) return;
   try {
+    if (mode === "visible") {
+      const { afterCapture } = await chrome.storage.sync.get({ afterCapture: "app" });
+      const png = (await shot(tab)).split(",")[1];
+      await send(tab, png, afterCapture);
+      return;
+    }
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (m) => {
+        window.__pewpewMode = m;
+      },
+      args: [mode],
+    });
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["picker.js"] });
   } catch (e) {
-    // chrome:// pages and the Web Store do not allow scripts.
-    flag(tab.id, `Cannot pick on this page: ${e.message}`);
+    // chrome:// pages and the Web Store do not allow scripts or screenshots.
+    flag(tab.id, `Cannot capture this page: ${e.message}`);
   }
 }
 
-chrome.action.onClicked.addListener(startPicker);
-
 chrome.commands.onCommand.addListener(async (command, tab) => {
-  if (command !== "pick-element") return;
+  const mode = command.replace(/^capture-/, "");
   tab ??= (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
-  startPicker(tab);
+  run(mode, tab);
 });
 
 // The picker asks for one screenshot of the visible tab per slice, then sends the
 // joined PNG. Chrome allows about two tab screenshots per second.
 let lastShot = 0;
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg?.type === "pewpew-run") {
+    // From the popup, which has no tab of its own.
+    run(msg.mode, msg.tab);
+    return;
+  }
   if (!sender.tab) return;
   if (msg?.type === "pewpew-shot") {
     shot(sender.tab).then(reply, (e) => {

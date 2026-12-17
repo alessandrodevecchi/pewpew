@@ -1,6 +1,6 @@
 # PewPew for Chrome
 
-Pick an element on a web page, such as a whole `div`, and PewPew shows it as a capture: preview, editor and send to Herdr.
+Capture an element of a web page, such as a whole `div`, an area, the visible part or the whole page. PewPew shows it as a capture: preview, editor and send to Herdr.
 
 ## Install
 
@@ -14,11 +14,33 @@ Pick an element on a web page, such as a whole `div`, and PewPew shows it as a c
 
 ## Use
 
-Press `⌥⇧P` or click the PewPew button in the toolbar, then:
+Click the PewPew button in the toolbar to open its menu, or use a shortcut:
+
+| Capture | Shortcut |
+| --- | --- |
+| Element | `⌥⇧P` |
+| Area | `⌥⇧A` |
+| Visible part | `⌥⇧V` |
+| Full page | `⌥⇧F` |
+
+The menu itself has no shortcut by default; set one in `chrome://extensions/shortcuts`.
+
+### Element
+
 
 - move the pointer to highlight the element under it;
 - `↑` selects the parent element, `↓` goes back to the child;
 - click or `↩` captures it, `Esc` cancels.
+
+### Area
+
+Drag a rectangle over the visible part of the page. `Esc` cancels.
+
+### Full page
+
+The page is captured from top to bottom in tiles, while it scrolls. Fixed and sticky elements are hidden, so headers do not repeat.
+
+### How elements are captured
 
 Elements are captured whole:
 
@@ -37,6 +59,6 @@ Right-click the toolbar button and choose Options, or open the extension's detai
 - a margin of page content around the element;
 - what happens after the capture: PewPew's own after-capture settings, or the editor.
 
-It also shows the shortcut, with a link to change it, and checks the connection to PewPew.
+It also shows the shortcuts, with a link to change them, and checks the connection to PewPew.
 
 A red `!` on the toolbar button means the capture failed; hover it to read why.

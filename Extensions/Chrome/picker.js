@@ -1,9 +1,13 @@
-// Element picker, injected into the page when the user starts a capture.
-// Hover highlights the element under the pointer. ArrowUp selects the parent,
-// ArrowDown goes back to the child. Click or Enter captures, Esc cancels.
+// Capture script, injected into the page when the user starts a capture.
+// The mode comes from window.__pewpewMode, set by the background just before:
+// - "element": hover highlights the element under the pointer. ArrowUp selects the
+//   parent, ArrowDown goes back to the child. Click or Enter captures, Esc cancels.
+// - "area": drag a rectangle over the page. Esc cancels.
+// - "page": captures the whole page at once.
 (async () => {
   if (window.__pewpewPicker) return;
   window.__pewpewPicker = true;
+  const mode = window.__pewpewMode || "element";
 
   const settings = await chrome.storage.sync.get({
     hideFloating: true,
@@ -11,121 +15,6 @@
     scrollContent: true,
     afterCapture: "app",
   });
-
-  const accent = "#ffe600";
-  const ink = "#6a12b8";
-  const box = document.createElement("div");
-  const label = document.createElement("div");
-  const hint = document.createElement("div");
-  const fixed = "position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;";
-  box.style.cssText =
-    fixed +
-    `outline:2px solid ${accent};outline-offset:-1px;background:rgba(255,230,0,.14);` +
-    "transition:all 60ms ease-out;";
-  const chip =
-    `background:${ink};color:${accent};font:600 11px/1.6 ui-monospace,Menlo,monospace;` +
-    "padding:1px 6px;border-radius:3px;white-space:nowrap;";
-  label.style.cssText = fixed + chip;
-  hint.style.cssText =
-    fixed + chip + "left:50%;bottom:14px;transform:translateX(-50%);padding:4px 10px;";
-  hint.textContent = "PewPew  ·  ↑ parent  ↓ child  ·  click capture  ·  Esc cancel";
-  document.documentElement.append(box, label, hint);
-
-  let hovered = null; // element under the pointer
-  let current = null; // element that will be captured
-  const children = []; // stack for ArrowDown
-
-  function describe(el) {
-    const tag = el.tagName.toLowerCase();
-    const id = el.id ? `#${el.id}` : "";
-    const cls =
-      typeof el.className === "string" && el.className.trim()
-        ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".")
-        : "";
-    const { width, height } = captureSize(el);
-    const scroll = scrollsInside(el) ? "  ↕ full content" : "";
-    return `${tag}${id}${cls}  ${Math.round(width)}×${Math.round(height)}${scroll}`;
-  }
-
-  function draw() {
-    if (!current) return;
-    const r = current.getBoundingClientRect();
-    Object.assign(box.style, {
-      left: `${r.left}px`,
-      top: `${r.top}px`,
-      width: `${r.width}px`,
-      height: `${r.height}px`,
-    });
-    label.textContent = describe(current);
-    const top = r.top > 22 ? r.top - 20 : Math.min(r.bottom + 4, innerHeight - 20);
-    Object.assign(label.style, { left: `${Math.max(r.left, 4)}px`, top: `${Math.max(top, 2)}px` });
-  }
-
-  function onMove(e) {
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || el === hovered) return;
-    hovered = el;
-    current = el;
-    children.length = 0;
-    draw();
-  }
-
-  // The page must not react to the click that picks the element.
-  const swallow = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-  };
-  const swallowed = ["mousedown", "mouseup", "pointerdown", "pointerup", "contextmenu"];
-
-  function stop() {
-    for (const t of swallowed) removeEventListener(t, swallow, true);
-    removeEventListener("mousemove", onMove, true);
-    removeEventListener("keydown", onKey, true);
-    removeEventListener("click", onClick, true);
-    removeEventListener("scroll", draw, true);
-    box.remove();
-    label.remove();
-    hint.remove();
-    window.__pewpewPicker = false;
-  }
-
-  function onKey(e) {
-    if (e.key === "Escape") {
-      stop();
-    } else if (
-      e.key === "ArrowUp" &&
-      current?.parentElement &&
-      current !== document.documentElement
-    ) {
-      children.push(current);
-      current = current.parentElement;
-      draw();
-    } else if (e.key === "ArrowDown" && children.length) {
-      current = children.pop();
-      draw();
-    } else if (e.key === "Enter" && current) {
-      capture();
-    } else {
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  function onClick(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    capture();
-  }
-
-  function capture() {
-    const el = current;
-    stop();
-    if (!el) return;
-    stitch(el).catch((e) =>
-      chrome.runtime.sendMessage({ type: "pewpew-error", message: String(e) }),
-    );
-  }
 
   // MARK: Geometry
 
@@ -224,17 +113,17 @@
     return axis.start + (offset - Math.min(offset, axis.inner));
   }
 
-  // Captures the element in tiles. For each tile the element's own scroll area and the
+  // Captures the axes `a` in tiles. For each tile the element's own scroll area and the
   // page move so the tile is on screen, as a tab screenshot shows only what is on
-  // screen. Fixed and sticky elements outside the picked one are hidden.
-  async function stitch(el) {
-    const start = { x: scrollX, y: scrollY, ex: el.scrollLeft, ey: el.scrollTop };
-    const a = axes(el);
+  // screen. With an element, fixed and sticky elements outside it are hidden; an area
+  // (el null) is captured as it is.
+  async function stitch(a, el) {
+    const start = { x: scrollX, y: scrollY, ex: el?.scrollLeft, ey: el?.scrollTop };
     const tiled = a.x.length > innerWidth || a.y.length > innerHeight || a.x.inner || a.y.inner;
     const hidden = [];
     let canvas, ctx, scale, out;
     try {
-      if (settings.hideFloating) hideFloating(el, tiled, hidden);
+      if (el && settings.hideFloating) hideFloating(el, tiled, hidden);
       for (let y = 0; y < a.y.length - 0.5;) {
         let rowHeight = 0;
         for (let x = 0; x < a.x.length - 0.5;) {
@@ -256,7 +145,7 @@
             innerHeight - atY,
           );
           if (w <= 0 || h <= 0 || atX < 0 || atY < 0) {
-            throw new Error("the element could not be scrolled into view");
+            throw new Error("the capture could not be scrolled into view");
           }
           const shot = await loadImage(await chrome.runtime.sendMessage({ type: "pewpew-shot" }));
           if (!canvas) {
@@ -279,8 +168,10 @@
       for (const [node, value, priority] of hidden) {
         node.style.setProperty("visibility", value, priority);
       }
-      el.scrollLeft = start.ex;
-      el.scrollTop = start.ey;
+      if (el) {
+        el.scrollLeft = start.ex;
+        el.scrollTop = start.ey;
+      }
       scrollTo(start.x, start.y);
     }
     const png = canvas.toDataURL("image/png").split(",")[1];
@@ -313,9 +204,238 @@
     }
   }
 
-  for (const t of swallowed) addEventListener(t, swallow, true);
-  addEventListener("mousemove", onMove, true);
-  addEventListener("keydown", onKey, true);
-  addEventListener("click", onClick, true);
-  addEventListener("scroll", draw, true);
+  const accent = "#ffe600";
+  const ink = "#6a12b8";
+  const fixed = "position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;";
+  const chip =
+    `background:${ink};color:${accent};font:600 11px/1.6 ui-monospace,Menlo,monospace;` +
+    "padding:1px 6px;border-radius:3px;white-space:nowrap;";
+
+  function makeHint(text) {
+    const hint = document.createElement("div");
+    hint.style.cssText =
+      fixed + chip + "left:50%;bottom:14px;transform:translateX(-50%);padding:4px 10px;";
+    hint.textContent = text;
+    return hint;
+  }
+
+  // The page must not react to the clicks of the capture.
+  const swallow = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const swallowed = ["mousedown", "mouseup", "pointerdown", "pointerup", "contextmenu", "click"];
+
+  const done = () => {
+    window.__pewpewPicker = false;
+  };
+  const report = (e) => {
+    chrome.runtime.sendMessage({ type: "pewpew-error", message: String(e?.message ?? e) });
+  };
+
+  // MARK: Element mode
+
+  function startElement() {
+    const box = document.createElement("div");
+    const label = document.createElement("div");
+    const hint = makeHint("PewPew  ·  ↑ parent  ↓ child  ·  click capture  ·  Esc cancel");
+    box.style.cssText =
+      fixed +
+      `outline:2px solid ${accent};outline-offset:-1px;background:rgba(255,230,0,.14);` +
+      "transition:all 60ms ease-out;";
+    label.style.cssText = fixed + chip;
+    document.documentElement.append(box, label, hint);
+
+    let hovered = null; // element under the pointer
+    let current = null; // element that will be captured
+    const children = []; // stack for ArrowDown
+
+    function describe(el) {
+      const tag = el.tagName.toLowerCase();
+      const id = el.id ? `#${el.id}` : "";
+      const cls =
+        typeof el.className === "string" && el.className.trim()
+          ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".")
+          : "";
+      const { width, height } = captureSize(el);
+      const scroll = scrollsInside(el) ? "  ↕ full content" : "";
+      return `${tag}${id}${cls}  ${Math.round(width)}×${Math.round(height)}${scroll}`;
+    }
+
+    function draw() {
+      if (!current) return;
+      const r = current.getBoundingClientRect();
+      Object.assign(box.style, {
+        left: `${r.left}px`,
+        top: `${r.top}px`,
+        width: `${r.width}px`,
+        height: `${r.height}px`,
+      });
+      label.textContent = describe(current);
+      const top = r.top > 22 ? r.top - 20 : Math.min(r.bottom + 4, innerHeight - 20);
+      Object.assign(label.style, { left: `${Math.max(r.left, 4)}px`, top: `${Math.max(top, 2)}px` });
+    }
+
+    function onMove(e) {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (!el || el === hovered) return;
+      hovered = el;
+      current = el;
+      children.length = 0;
+      draw();
+    }
+
+    function stop() {
+      for (const t of swallowed) removeEventListener(t, swallow, true);
+      removeEventListener("mousemove", onMove, true);
+      removeEventListener("keydown", onKey, true);
+      removeEventListener("click", onClick, true);
+      removeEventListener("scroll", draw, true);
+      box.remove();
+      label.remove();
+      hint.remove();
+    }
+
+    function onKey(e) {
+      if (e.key === "Escape") {
+        stop();
+        done();
+      } else if (
+        e.key === "ArrowUp" &&
+        current?.parentElement &&
+        current !== document.documentElement
+      ) {
+        children.push(current);
+        current = current.parentElement;
+        draw();
+      } else if (e.key === "ArrowDown" && children.length) {
+        current = children.pop();
+        draw();
+      } else if (e.key === "Enter" && current) {
+        capture();
+      } else {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    function onClick(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      capture();
+    }
+
+    function capture() {
+      const el = current;
+      stop();
+      if (!el) return done();
+      stitch(axes(el), el).catch(report).finally(done);
+    }
+
+    for (const t of swallowed) addEventListener(t, swallow, true);
+    addEventListener("mousemove", onMove, true);
+    addEventListener("keydown", onKey, true);
+    addEventListener("click", onClick, true);
+    addEventListener("scroll", draw, true);
+  }
+
+  // MARK: Area mode
+
+  // A rectangle dragged over the visible part of the page, captured as it is on
+  // screen: nothing is hidden.
+  function startArea() {
+    const shade = document.createElement("div");
+    const rect = document.createElement("div");
+    const label = document.createElement("div");
+    const hint = makeHint("PewPew  ·  drag an area  ·  Esc cancel");
+    shade.style.cssText =
+      fixed + "inset:0;pointer-events:auto;cursor:crosshair;background:rgba(20,0,40,.28);";
+    rect.style.cssText =
+      fixed +
+      `display:none;outline:2px solid ${accent};outline-offset:-1px;` +
+      "box-shadow:0 0 0 100vmax rgba(20,0,40,.28);";
+    label.style.cssText = fixed + chip + "display:none;";
+    document.documentElement.append(shade, rect, label, hint);
+
+    // Pointer events: the page's mouse events are swallowed, and cancelling pointerdown
+    // also suppresses the mouse events that follow it.
+    let from = null;
+    let area = null;
+
+    function onDown(e) {
+      if (e.button !== 0) return;
+      from = { x: e.clientX, y: e.clientY };
+      shade.style.background = "transparent";
+    }
+    function onMove(e) {
+      if (!from) return;
+      const x = Math.max(0, Math.min(from.x, e.clientX));
+      const y = Math.max(0, Math.min(from.y, e.clientY));
+      const w = Math.min(innerWidth, Math.max(from.x, e.clientX)) - x;
+      const h = Math.min(innerHeight, Math.max(from.y, e.clientY)) - y;
+      area = { x, y, w, h };
+      Object.assign(rect.style, {
+        display: "block",
+        left: `${x}px`,
+        top: `${y}px`,
+        width: `${w}px`,
+        height: `${h}px`,
+      });
+      label.textContent = `${Math.round(w)}×${Math.round(h)}`;
+      Object.assign(label.style, {
+        display: "block",
+        left: `${x}px`,
+        top: `${y > 22 ? y - 20 : Math.min(y + h + 4, innerHeight - 20)}px`,
+      });
+    }
+    function onUp() {
+      if (!from) return;
+      from = null;
+      stop();
+      if (!area || area.w < 4 || area.h < 4) return done();
+      const a = {
+        pinned: true,
+        x: { start: area.x + scrollX, length: area.w, client: area.w, inner: 0 },
+        y: { start: area.y + scrollY, length: area.h, client: area.h, inner: 0 },
+      };
+      // Two frames so the overlay is gone from the screenshot.
+      frames()
+        .then(() => stitch(a, null))
+        .catch(report)
+        .finally(done);
+    }
+    function onKey(e) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      stop();
+      done();
+    }
+    function stop() {
+      for (const t of swallowed) removeEventListener(t, swallow, true);
+      removeEventListener("pointerdown", onDown, true);
+      removeEventListener("pointermove", onMove, true);
+      removeEventListener("pointerup", onUp, true);
+      removeEventListener("keydown", onKey, true);
+      shade.remove();
+      rect.remove();
+      label.remove();
+      hint.remove();
+    }
+    addEventListener("pointerdown", onDown, true);
+    addEventListener("pointermove", onMove, true);
+    addEventListener("pointerup", onUp, true);
+    addEventListener("keydown", onKey, true);
+    for (const t of swallowed) addEventListener(t, swallow, true);
+  }
+
+  if (mode === "page") {
+    const root = document.documentElement;
+    stitch(axes(root), root).catch(report).finally(done);
+  } else if (mode === "area") {
+    startArea();
+  } else {
+    startElement();
+  }
 })();

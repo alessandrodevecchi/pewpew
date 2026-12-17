@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>PewPew</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <ul id="captures" role="menu"></ul>
+    <hr />
+    <ul role="menu">
+      <li><button id="options" type="button" role="menuitem">Options…</button></li>
+    </ul>
+    <template id="item">
+      <li>
+        <button type="button" role="menuitem">
+          <svg viewBox="0 0 16 16" aria-hidden="true"></svg>
+          <span class="label"></span>
+          <kbd></kbd>
+        </button>
+      </li>
+    </template>
+    <script src="captures.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

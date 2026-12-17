@@ -8,8 +8,22 @@ async function load() {
   $("scrollContent").checked = s.scrollContent;
   $("padding").value = String(s.padding);
   $("afterCapture").value = s.afterCapture;
-  const [command] = (await chrome.commands.getAll()).filter((c) => c.name === "pick-element");
-  $("shortcut").textContent = command?.shortcut || "Not set";
+  const keys = await shortcuts();
+  const rows = [{ command: "_execute_action", label: "Open the menu" }, ...CAPTURES];
+  $("shortcuts").replaceChildren(
+    ...rows.map((c) => {
+      const row = document.createElement("div");
+      row.className = "row";
+      const name = document.createElement("strong");
+      name.textContent = c.label;
+      const span = document.createElement("span");
+      span.append(name);
+      const kbd = document.createElement("kbd");
+      kbd.textContent = keys[c.command] || "Not set";
+      row.append(span, kbd);
+      return row;
+    }),
+  );
 }
 
 async function save() {
