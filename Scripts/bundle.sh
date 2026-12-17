@@ -12,7 +12,7 @@ set -eu
 cd "$(dirname "$0")/.."
 APP_NAME="PewPew"
 BUNDLE_ID="dev.pewpew.app"
-VERSION="0.1.0"
+VERSION="0.2.0"
 APP="build/$APP_NAME.app"
 
 swift build -c release
