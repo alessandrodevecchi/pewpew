@@ -67,6 +67,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sendHotkey = GlobalHotkey(id: 4) { [weak self] in self?.sendLatest() }
         registerHotkeys()
 
+        // Element captures from the Chrome extension, saved by `ChromeHost`. Only files in
+        // the captures folder are shown, whoever posts the notification.
+        DistributedNotificationCenter.default().addObserver(
+            forName: ChromeHost.captureNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let path = note.object as? String else { return }
+            MainActor.assumeIsolated { self?.showChromeCapture(URL(fileURLWithPath: path)) }
+        }
+
         cleanUp()
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.cleanUp() }
@@ -196,6 +205,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if settings.copyAfterCapture {
             Toast.show("Copied")
         }
+    }
+
+    private func showChromeCapture(_ url: URL) {
+        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        let folder = store.directory.standardizedFileURL.resolvingSymlinksInPath()
+        guard file.deletingLastPathComponent() == folder,
+              FileManager.default.fileExists(atPath: file.path) else { return }
+        afterCapture(file, endedAt: NSEvent.mouseLocation)
     }
 
     @objc private func sendLatestTapped() { sendLatest() }

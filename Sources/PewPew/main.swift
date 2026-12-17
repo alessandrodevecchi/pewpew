@@ -2,6 +2,9 @@ import AppKit
 
 // Menu bar app: no Dock icon (LSUIElement in Info.plist, accessory policy here for
 // `swift run`).
+// Started by Chrome as the native messaging host of the PewPew extension.
+if ChromeHost.isRequested() { ChromeHost.run() }
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     #if DEBUG
