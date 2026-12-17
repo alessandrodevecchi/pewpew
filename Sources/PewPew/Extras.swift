@@ -1,6 +1,7 @@
 import AppKit
 import PewPewCore
 import Vision
+import os
 
 /// Short message that floats near the bottom of the screen and fades out.
 @MainActor
@@ -193,31 +194,80 @@ final class ToastView: NSView {
 }
 
 /// Text and QR recognition with Apple Vision, on device.
+///
+/// Recognition runs in a child process (this binary with `--recognize-text <path>`),
+/// stopped after a time limit. Vision can hang inside its text recognizer, and in one
+/// process every later request then queues behind the stuck one; a child process also
+/// keeps Vision's models out of the app's memory.
 enum TextRecognizer {
-    struct Result: Sendable {
+    struct Result: Codable, Sendable {
         let text: String
         let codes: [String]
     }
 
-    static func recognize(_ url: URL, joinLines: Bool = false) async -> Result {
-        await Task.detached(priority: .userInitiated) {
-            let handler = VNImageRequestHandler(url: url)
-            let textRequest = VNRecognizeTextRequest()
-            textRequest.recognitionLevel = .accurate
-            textRequest.usesLanguageCorrection = true
-            textRequest.automaticallyDetectsLanguage = true
-            let codeRequest = VNDetectBarcodesRequest()
-            try? handler.perform([textRequest, codeRequest])
-            let lines = (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-            let codes = (codeRequest.results ?? []).compactMap(\.payloadStringValue)
-            return Result(text: lines.joined(separator: joinLines ? " " : "\n"), codes: codes)
-        }.value
+    static let argument = "--recognize-text"
+
+    static func isRequested(_ arguments: [String] = CommandLine.arguments) -> Bool {
+        arguments.count >= 3 && arguments[1] == argument
+    }
+
+    /// Child process: recognizes the file and writes the result as JSON to stdout.
+    static func runChild(_ arguments: [String] = CommandLine.arguments) -> Never {
+        let url = URL(fileURLWithPath: arguments[2])
+        let joinLines = arguments.dropFirst(3).contains("--join-lines")
+        let handler = VNImageRequestHandler(url: url)
+        let textRequest = VNRecognizeTextRequest()
+        textRequest.recognitionLevel = .accurate
+        textRequest.usesLanguageCorrection = true
+        textRequest.automaticallyDetectsLanguage = true
+        let codeRequest = VNDetectBarcodesRequest()
+        try? handler.perform([textRequest, codeRequest])
+        let lines = (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        let codes = (codeRequest.results ?? []).compactMap(\.payloadStringValue)
+        let result = Result(text: lines.joined(separator: joinLines ? " " : "\n"), codes: codes)
+        FileHandle.standardOutput.write((try? JSONEncoder().encode(result)) ?? Data())
+        exit(0)
+    }
+
+    /// Returns nil when recognition failed or did not finish within `timeout` seconds.
+    static func recognize(_ url: URL, joinLines: Bool = false, timeout: TimeInterval = 45) async -> Result? {
+        guard let executable = Bundle.main.executableURL else { return nil }
+        return await withCheckedContinuation { continuation in
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = [argument, url.path] + (joinLines ? ["--join-lines"] : [])
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                // Read while the child writes, so a long text never fills the pipe. The
+                // read ends when the child exits or is stopped.
+                DispatchQueue.global(qos: .userInitiated).async { [process] in
+                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    let ok = process.terminationReason == .exit && process.terminationStatus == 0
+                    continuation.resume(returning: ok ? try? JSONDecoder().decode(Result.self, from: data) : nil)
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [process] in
+                    guard process.isRunning else { return }
+                    log.error("text recognition timed out after \(Int(timeout)) s")
+                    process.terminate()
+                }
+            } catch {
+                log.error("text recognition could not start: \(error.localizedDescription, privacy: .public)")
+                continuation.resume(returning: nil)
+            }
+        }
     }
 
     /// Recognizes `url` and copies the result: text first, else QR payloads.
     @MainActor static func copyText(from url: URL, joinLines: Bool = false) {
         Task {
-            let result = await recognize(url, joinLines: joinLines)
+            guard let result = await recognize(url, joinLines: joinLines) else {
+                Toast.show("Text recognition failed")
+                return
+            }
             let output = result.text.isEmpty ? result.codes.joined(separator: "\n") : result.text
             guard !output.isEmpty else {
                 Toast.show("No text found")
@@ -229,6 +279,8 @@ enum TextRecognizer {
             Toast.show(result.text.isEmpty ? "QR code copied" : "Text copied (\(lines) \(lines == 1 ? "line" : "lines"))")
         }
     }
+
+    private static let log = Logger(subsystem: "dev.pewpew.app", category: "ocr")
 }
 
 /// A capture pinned above other windows. Drag to move, scroll to change opacity,

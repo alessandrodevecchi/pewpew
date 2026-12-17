@@ -4,6 +4,8 @@ import AppKit
 // `swift run`).
 // Started by Chrome as the native messaging host of the PewPew extension.
 if ChromeHost.isRequested() { ChromeHost.run() }
+// Started by the app itself to recognize text in a capture (see TextRecognizer).
+if TextRecognizer.isRequested() { TextRecognizer.runChild() }
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
