@@ -140,13 +140,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         let url = store.newCaptureURL()
         let start = ProcessInfo.processInfo.systemUptime
-        // The selection ends on mouse up inside screencapture: a global monitor sees it.
+        // The selection ends on mouse up inside screencapture, which keeps the events to
+        // itself: poll the global button state, only while capturing.
         var selectionEnd: TimeInterval?
-        let mouseUp = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
-            selectionEnd = event.timestamp
+        var wasDown = false
+        let poll = Timer(timeInterval: 0.004, repeats: true) { _ in
+            let down = NSEvent.pressedMouseButtons & 1 != 0
+            if wasDown && !down { selectionEnd = ProcessInfo.processInfo.systemUptime }
+            wasDown = down
         }
+        RunLoop.main.add(poll, forMode: .common)
         Capturer.capture(mode, to: url, playSound: settings.playSound, windowShadow: settings.windowShadow) { [weak self] result in
-            if let mouseUp { NSEvent.removeMonitor(mouseUp) }
+            poll.invalidate()
             guard let self else { return }
             self.capturing = false
             guard let result else { return }
@@ -159,7 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let shown = ProcessInfo.processInfo.systemUptime
                     let ms = { (a: TimeInterval, b: TimeInterval) in Int(((b - a) * 1000).rounded()) }
                     let fromEnd = selectionEnd.map { "\(ms($0, shown)) ms" } ?? "n/a"
-                    perfLog.notice("capture: selection end to preview \(fromEnd, privacy: .public), screencapture exit to preview \(ms(exited, shown)) ms, total \(ms(start, shown)) ms")
+                    let fromEndToExit = selectionEnd.map { "\(ms($0, exited)) ms" } ?? "n/a"
+                    perfLog.notice("capture: selection end to preview \(fromEnd, privacy: .public) (screencapture writing \(fromEndToExit, privacy: .public)), screencapture exit to preview \(ms(exited, shown)) ms, total \(ms(start, shown)) ms")
                 }
             }
         }
