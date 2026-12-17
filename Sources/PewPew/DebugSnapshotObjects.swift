@@ -10,6 +10,7 @@ extension DebugSnapshot {
         // Snapshots do not depend on what the user has stored.
         PinWindow.settings = { .default }
         PinWindow.storeScreenEffect = { _ in }
+        PinWindow.storeSlim = { _ in }
         for theme in AppTheme.allCases {
             Theme.current = theme
             NSApp.appearance = NSAppearance(named: .aqua)
@@ -76,6 +77,26 @@ extension DebugSnapshot {
             let small = PinWindow(fileURL: sample, image: smallCapture(of: image), number: 12)
             write(view: small.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-min.png"))
         }
+        if frame == .handheld {
+            // Slim body: the same 360 pt image, a tall capture, the smallest pin, a held
+            // button, and a full pin switched to slim (the image keeps its size).
+            let slim = PinWindow(fileURL: sample, image: image, number: 3, slim: true)
+            let i = PinFrameView.insets(for: .handheld, slim: true)
+            slim.setContentSize(NSSize(width: 360 + i.left + i.right, height: imageHeight + i.top + i.bottom))
+            write(view: slim.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-slim.png"))
+            slim.screenEffect = true
+            slim.pressControlForSnapshot(0)
+            write(view: slim.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-slim-pressed.png"))
+            let tall = PinWindow(fileURL: sample, image: tallCapture(), number: 1, slim: true)
+            write(view: tall.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-slim-tall.png"))
+            let tallFull = PinWindow(fileURL: sample, image: tallCapture(), number: 1, slim: false)
+            write(view: tallFull.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-full-tall.png"))
+            let before = tallFull.frame
+            tallFull.setSlim(true)
+            print("slim-switch full \(NSStringFromRect(before)) -> slim \(NSStringFromRect(tallFull.frame))")
+            let small = PinWindow(fileURL: sample, image: smallCapture(of: image), number: 12, slim: true)
+            write(view: small.contentView, to: dir.appendingPathComponent("theme-\(name)-pin-slim-min.png"))
+        }
 
         // Preview with its hover controls, with and without room for the big send button.
         PreviewContentView.alwaysShowsSend = true
@@ -119,6 +140,18 @@ extension DebugSnapshot {
     }
 
     /// The top left corner of the sample at 60 by 40 pt, for the smallest pin.
+    /// A tall page, as a full-page browser capture.
+    private static func tallCapture() -> NSImage {
+        NSImage(size: NSSize(width: 300, height: 860), flipped: false) { r in
+            NSColor(white: 0.96, alpha: 1).setFill(); r.fill()
+            NSColor(srgbRed: 0.1, green: 0.3, blue: 0.6, alpha: 1).setFill()
+            NSRect(x: 0, y: r.maxY - 70, width: r.width, height: 70).fill()
+            NSColor(white: 0.75, alpha: 1).setFill()
+            for k in 0..<24 { NSRect(x: 24, y: r.maxY - 110 - CGFloat(k) * 30, width: CGFloat(140 + (k * 37) % 110), height: 8).fill() }
+            return true
+        }
+    }
+
     private static func smallCapture(of image: NSImage) -> NSImage {
         let size = NSSize(width: 60, height: 40)
         return NSImage(size: size, flipped: false) { rect in
