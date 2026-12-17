@@ -54,6 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             new.pinScreenEffect = on
             self.apply(new)
         }
+        PinWindow.storeSlim = { [unowned self] on in
+            var new = self.settings
+            new.pinSlim = on
+            self.apply(new)
+        }
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -271,9 +276,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if settingsWindow == nil {
             let controller = SettingsWindowController(settings: settings) { [weak self] new in
                 guard let self else { return }
-                // The Settings window does not edit the pin screen effect: keep the live value.
+                // The Settings window does not edit the pin screen effect and body: keep the
+                // live values.
                 var new = new
                 new.pinScreenEffect = self.settings.pinScreenEffect
+                new.pinSlim = self.settings.pinSlim
                 self.apply(new)
             }
             settingsWindow = controller

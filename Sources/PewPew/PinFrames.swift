@@ -23,6 +23,19 @@ final class PinFrameView: NSView {
     var onToggleEffect: (() -> Void)?
     /// Moves the pin by a few points: the handheld's D-pad.
     var onNudge: ((CGFloat, CGFloat) -> Void)?
+    /// Asks to switch between the handheld's full and slim body: its right pill.
+    var onToggleSlim: (() -> Void)?
+
+    /// The handheld's slim body: a thin shell, no D-pad or labels, small buttons in one row.
+    /// The window resizes around it (PinWindow.setSlim).
+    var slim = false {
+        didSet {
+            guard oldValue != slim, style == .handheld else { return }
+            layoutParts()
+            needsDisplay = true
+            overlay?.needsDisplay = true
+        }
+    }
     var menuProvider: (() -> NSMenu)?
 
     private var overlay: PinOverlayView?
@@ -48,7 +61,7 @@ final class PinFrameView: NSView {
     }
 
     fileprivate enum Spot: Hashable {
-        case pushpin, knobSend, knobCopy, knobClose, up, down, left, right, buttonClose, buttonCopy, buttonSend, effect
+        case pushpin, knobSend, knobCopy, knobClose, up, down, left, right, buttonClose, buttonCopy, buttonSend, effect, slim
         /// The three controls of the plain, glass and board frames.
         case send, copy, close
     }
@@ -78,7 +91,8 @@ final class PinFrameView: NSView {
     #endif
 
     /// Space the frame takes around the image, including the room for its drawn shadow.
-    static func insets(for style: ThemePalette.PinFrame) -> NSEdgeInsets {
+    static func insets(for style: ThemePalette.PinFrame, slim: Bool = false) -> NSEdgeInsets {
+        if style == .handheld, slim { return NSEdgeInsets(top: 19, left: 19, bottom: 45, right: 23) }
         switch style {
         case .plain: return NSEdgeInsets(top: 0, left: 0, bottom: 34, right: 0)
         case .metalBoard: return NSEdgeInsets(top: 62, left: 58, bottom: 90, right: 58)
@@ -89,7 +103,8 @@ final class PinFrameView: NSView {
     }
 
     /// Smallest image area that still leaves room for the frame's details.
-    static func minImageSize(for style: ThemePalette.PinFrame) -> NSSize {
+    static func minImageSize(for style: ThemePalette.PinFrame, slim: Bool = false) -> NSSize {
+        if style == .handheld, slim { return NSSize(width: 112, height: 48) }
         switch style {
         case .plain: return NSSize(width: 96, height: 40)
         case .metalBoard: return NSSize(width: 120, height: 70)
@@ -117,8 +132,9 @@ final class PinFrameView: NSView {
         }
     }
 
-    init(frame: NSRect, style: ThemePalette.PinFrame, imageView: NSImageView, number: Int = 1) {
+    init(frame: NSRect, style: ThemePalette.PinFrame, imageView: NSImageView, number: Int = 1, slim: Bool = false) {
         self.style = style
+        self.slim = style == .handheld && slim
         self.imageView = imageView
         self.number = number
         super.init(frame: frame)
@@ -154,7 +170,7 @@ final class PinFrameView: NSView {
         case .metalBoard: spots = [(.pushpin, "Pull the pin out to unpin"), (.send, "Send to Herdr"), (.copy, "Copy"), (.close, "Close (Esc)")]
         case .crt: spots = [(.effect, "Scanlines on or off"), (.knobSend, "Send to Herdr"), (.knobCopy, "Copy"), (.knobClose, "Close (Esc)")]
         case .handheld: spots = [(.up, "Nudge up"), (.down, "Nudge down"), (.left, "Nudge left"), (.right, "Nudge right"),
-                                 (.effect, "Pixel grid on or off"),
+                                 (.effect, "Pixel grid on or off"), (.slim, "Slim or full body"),
                                  (.buttonClose, "Close (Esc)"), (.buttonCopy, "Copy"), (.buttonSend, "Send to Herdr")]
         case .plain, .glass: spots = [(.send, "Send to Herdr"), (.copy, "Copy"), (.close, "Close (Esc)")]
         }
@@ -190,6 +206,7 @@ final class PinFrameView: NSView {
         case .knobCopy, .buttonCopy, .copy: onCopy?()
         case .knobSend, .buttonSend, .send: onSend?()
         case .effect: onToggleEffect?()
+        case .slim: onToggleSlim?()
         case .up: onNudge?(0, 1)
         case .down: onNudge?(0, -1)
         case .left: onNudge?(-1, 0)
@@ -201,7 +218,7 @@ final class PinFrameView: NSView {
 
     /// Room for the image: the view minus the frame.
     var imageArea: NSRect {
-        let i = Self.insets(for: style)
+        let i = Self.insets(for: style, slim: slim)
         return NSRect(x: i.left, y: i.bottom, width: max(1, bounds.width - i.left - i.right), height: max(1, bounds.height - i.top - i.bottom))
     }
 
@@ -210,7 +227,11 @@ final class PinFrameView: NSView {
         imageView.frame = imageView.image.map { ThemeArt.aspectFit($0.size, in: area) } ?? area
         glass?.frame = bounds
         overlay?.frame = bounds
-        for (spot, view) in hotspots { view.frame = rect(of: spot) }
+        for (spot, view) in hotspots {
+            view.frame = rect(of: spot)
+            // The slim body has no D-pad.
+            view.isHidden = slim && [.up, .down, .left, .right].contains(spot)
+        }
     }
 
     // Quiver
@@ -271,7 +292,35 @@ final class PinFrameView: NSView {
         return NSPoint(x: mid + (index == 0 ? -17 : 17), y: handRowY - 10)
     }
 
+    // PewPew, slim: a thin shell; under the screen, one 30 pt strip with the two pills on
+    // the left and the buttons on the right.
+    private var slimBody: NSRect { NSRect(x: 2, y: 6, width: bounds.width - 8, height: bounds.height - 8) }
+    private var slimBezel: NSRect {
+        let b = slimBody
+        return NSRect(x: b.minX + 8, y: b.minY + 30, width: b.width - 16, height: b.height - 38)
+    }
+    private var slimRowY: CGFloat { slimBody.minY + 15 }
+    private static let slimButtonScale: CGFloat = 18.0 / 28.0
+    /// Buttons in a row, from the left: close, copy, send.
+    private func slimButton(_ index: Int) -> NSPoint {
+        NSPoint(x: slimBody.maxX - 18 - CGFloat(2 - index) * 23, y: slimRowY + 1)
+    }
+    private func slimPill(_ index: Int) -> NSPoint {
+        NSPoint(x: slimBody.minX + 20 + CGFloat(index) * 25, y: slimRowY - 4)
+    }
+
     private func rect(of spot: Spot) -> NSRect {
+        if slim {
+            switch spot {
+            case .effect, .slim:
+                let p = slimPill(spot == .effect ? 0 : 1)
+                return NSRect(x: p.x - 12, y: p.y - 7, width: 24, height: 23)
+            case .buttonClose, .buttonCopy, .buttonSend:
+                let c = slimButton(spot == .buttonClose ? 0 : spot == .buttonCopy ? 1 : 2)
+                return NSRect(x: c.x - 11, y: c.y - 12, width: 22, height: 23)
+            default: break
+            }
+        }
         switch spot {
         case .pushpin:
             let t = pushpinTip
@@ -285,6 +334,9 @@ final class PinFrameView: NSView {
         case .effect:
             if style == .crt { return NSRect(x: crtLamp.x - 12, y: crtMarkY - 7, width: 24, height: crtRowY + 11 - (crtMarkY - 7)) }
             let p = handPill(0)
+            return NSRect(x: p.x - 16, y: p.y - 10, width: 32, height: 36)
+        case .slim:
+            let p = handPill(1)
             return NSRect(x: p.x - 16, y: p.y - 10, width: 32, height: 36)
         case .up: return NSRect(x: dpadCenter.x - 8, y: dpadCenter.y + 8, width: 16, height: 16)
         case .down: return NSRect(x: dpadCenter.x - 8, y: dpadCenter.y - 24, width: 16, height: 16)
@@ -660,6 +712,7 @@ final class PinFrameView: NSView {
     }
 
     private func drawHandheld(_ ctx: CGContext) {
+        if slim { return drawSlimHandheld(ctx) }
         let body = handBody
         let shell = ThemeArt.roundedPath(body.insetBy(dx: 2, dy: 2), topLeft: 18, topRight: 18, bottomRight: 46, bottomLeft: 18)
 
@@ -735,32 +788,8 @@ final class PinFrameView: NSView {
         right.draw(at: NSPoint(x: screen.maxX - right.size().width, y: labelY))
 
         drawDpad(ctx)
-        // Start and select. The left pill switches the LCD's pixel grid and glows while it is on.
-        for index in 0..<2 {
-            let p = handPill(index)
-            let toggle = index == 0
-            let down = toggle && pressed == .effect
-            ctx.saveGState()
-            ctx.translateBy(x: p.x, y: p.y)
-            ctx.rotate(by: Self.handTilt)
-            let pill = CGRect(x: -12, y: -3.5, width: 24, height: 7)
-            ctx.addPath(ThemeArt.roundedPath(pill.offsetBy(dx: 0, dy: -2), radius: 3.5))
-            ctx.setFillColor(NSColor(hex: 0xc98200, alpha: 0.7).cgColor)
-            ctx.fillPath()
-            let top = pill.offsetBy(dx: 0, dy: down ? -1.5 : 0)
-            ctx.addPath(ThemeArt.roundedPath(top, radius: 3.5))
-            ctx.setFillColor(Ink.pewInk.cgColor)
-            ctx.fillPath()
-            if toggle {
-                if screenEffect {
-                    ctx.addPath(ThemeArt.roundedPath(top.insetBy(dx: 2.5, dy: 2), radius: 1.5))
-                    ctx.setFillColor(Ink.pewCyan.cgColor)
-                    ctx.fillPath()
-                }
-                Self.drawScreenIcon(ctx, center: CGPoint(x: 0, y: 15), grid: true, color: Ink.pewInk, fill: screenEffect ? Ink.pewCyan : nil)
-            }
-            ctx.restoreGState()
-        }
+        // Start and select: the left pill switches the LCD's pixel grid, the right one the slim body.
+        for index in 0..<2 { drawHandPill(ctx, at: handPill(index), tilt: Self.handTilt, index: index) }
         let buttons: [(Spot, ButtonGlyph, String)] = [(.buttonClose, .close, "CLOSE"), (.buttonCopy, .copy, "COPY"), (.buttonSend, .send, "PEW!")]
         let markFont = NSFont(descriptor: NSFont.systemFont(ofSize: 7.5, weight: .black).fontDescriptor.withDesign(.rounded) ?? NSFont.systemFont(ofSize: 7.5).fontDescriptor, size: 7.5)
             ?? NSFont.systemFont(ofSize: 7.5, weight: .black)
@@ -779,6 +808,138 @@ final class PinFrameView: NSView {
     }
 
     private enum ButtonGlyph { case close, copy, send }
+
+    /// One of the two pills, with its icon above: 0 switches the pixel grid and glows while
+    /// it is on, 1 switches the slim body.
+    private func drawHandPill(_ ctx: CGContext, at p: NSPoint, tilt: CGFloat, index: Int) {
+        let spot: Spot = index == 0 ? .effect : .slim
+        let on = index == 0 ? screenEffect : slim
+        let down = pressed == spot
+        let small = slim
+        ctx.saveGState()
+        ctx.translateBy(x: p.x, y: p.y)
+        ctx.rotate(by: tilt)
+        let pill = small ? CGRect(x: -9, y: -3, width: 18, height: 6) : CGRect(x: -12, y: -3.5, width: 24, height: 7)
+        ctx.addPath(ThemeArt.roundedPath(pill.offsetBy(dx: 0, dy: small ? -1.5 : -2), radius: pill.height / 2))
+        ctx.setFillColor(NSColor(hex: 0xc98200, alpha: 0.7).cgColor)
+        ctx.fillPath()
+        let top = pill.offsetBy(dx: 0, dy: down ? (small ? -1 : -1.5) : 0)
+        ctx.addPath(ThemeArt.roundedPath(top, radius: pill.height / 2))
+        ctx.setFillColor(Ink.pewInk.cgColor)
+        ctx.fillPath()
+        if on {
+            ctx.addPath(ThemeArt.roundedPath(top.insetBy(dx: small ? 2 : 2.5, dy: small ? 1.6 : 2), radius: 1.5))
+            ctx.setFillColor(Ink.pewCyan.cgColor)
+            ctx.fillPath()
+        }
+        let iconY: CGFloat = small ? 11 : 15
+        if index == 0 {
+            Self.drawScreenIcon(ctx, center: CGPoint(x: 0, y: iconY), grid: true, color: Ink.pewInk, fill: on ? Ink.pewCyan : nil)
+        } else {
+            Self.drawConsoleIcon(ctx, center: CGPoint(x: 0, y: iconY), slim: on)
+        }
+        ctx.restoreGState()
+    }
+
+    /// The icon above the right pill: the handheld standing up, or lying flat and lit
+    /// when the slim body is on.
+    private static func drawConsoleIcon(_ ctx: CGContext, center c: CGPoint, slim: Bool) {
+        ctx.saveGState()
+        ctx.setStrokeColor(Ink.pewInk.cgColor)
+        ctx.setFillColor(Ink.pewInk.cgColor)
+        if slim {
+            let r = CGRect(x: c.x - 6.5, y: c.y - 3.5, width: 13, height: 7)
+            ctx.addPath(ThemeArt.roundedPath(r, radius: 2))
+            ctx.setFillColor(Ink.pewCyan.cgColor)
+            ctx.fillPath()
+            ctx.addPath(ThemeArt.roundedPath(r.insetBy(dx: 0.6, dy: 0.6), radius: 1.6))
+            ctx.setLineWidth(1.2)
+            ctx.strokePath()
+            ctx.setFillColor(Ink.pewInk.cgColor)
+            ctx.fill(CGRect(x: c.x - 4, y: c.y - 0.5, width: 5, height: 2))
+            ctx.fillEllipse(in: CGRect(x: c.x + 2.2, y: c.y - 1, width: 2.2, height: 2.2))
+        } else {
+            let r = CGRect(x: c.x - 4.5, y: c.y - 5.5, width: 9, height: 11)
+            ctx.addPath(ThemeArt.roundedPath(r.insetBy(dx: 0.6, dy: 0.6), topLeft: 1.6, topRight: 1.6, bottomRight: 3.2, bottomLeft: 1.6))
+            ctx.setLineWidth(1.2)
+            ctx.strokePath()
+            ctx.stroke(CGRect(x: c.x - 2.4, y: c.y + 0.4, width: 4.8, height: 3.4).insetBy(dx: 0.4, dy: 0.4), width: 0.9)
+            ctx.fillEllipse(in: CGRect(x: c.x - 2.6, y: c.y - 3.4, width: 1.8, height: 1.8))
+            ctx.fillEllipse(in: CGRect(x: c.x + 0.8, y: c.y - 3.4, width: 1.8, height: 1.8))
+        }
+        ctx.restoreGState()
+    }
+
+    /// The slim body: the same shell, bezel and buttons, thinner and without the D-pad,
+    /// the labels and the printed names.
+    private func drawSlimHandheld(_ ctx: CGContext) {
+        let body = slimBody
+        // Hard pink shadow, closer than the full body's.
+        ctx.saveGState()
+        ctx.translateBy(x: 4, y: -4)
+        ctx.addPath(ThemeArt.roundedPath(body, topLeft: 13, topRight: 13, bottomRight: 23, bottomLeft: 13))
+        ctx.setFillColor(Ink.pewPink.cgColor)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        let shell = ThemeArt.roundedPath(body.insetBy(dx: 1.5, dy: 1.5), topLeft: 12, topRight: 12, bottomRight: 22, bottomLeft: 12)
+        ctx.saveGState()
+        ctx.addPath(shell)
+        ctx.clip()
+        ctx.setFillColor(Ink.pewYellow.cgColor)
+        ctx.fill(body)
+        ThemeArt.linearGradient(ctx, colors: [NSColor(hex: 0xfff9b8, alpha: 0.4), NSColor(hex: 0xfff9b8, alpha: 0), NSColor(hex: 0xe59a00, alpha: 0.36)],
+                                locations: [0, 0.38, 1], from: CGPoint(x: body.minX, y: body.maxY), to: CGPoint(x: body.maxX, y: body.minY))
+        let lip = ThemeArt.roundedPath(body.insetBy(dx: 5, dy: 5), topLeft: 8, topRight: 8, bottomRight: 18, bottomLeft: 8)
+        ctx.saveGState()
+        ctx.addPath(lip)
+        ctx.setLineWidth(1.5)
+        ctx.replacePathWithStrokedPath()
+        ctx.clip()
+        ThemeArt.linearGradient(ctx, colors: [NSColor(white: 1, alpha: 0.8), NSColor(white: 1, alpha: 0), NSColor(hex: 0xc98200, alpha: 0.55)],
+                                locations: [0, 0.5, 1], from: CGPoint(x: body.minX, y: body.maxY), to: CGPoint(x: body.maxX, y: body.minY))
+        ctx.restoreGState()
+        ctx.restoreGState()
+        ctx.addPath(shell)
+        ctx.setLineWidth(3)
+        ctx.setStrokeColor(Ink.pewInk.cgColor)
+        ctx.strokePath()
+
+        let bezel = slimBezel
+        let bezelPath = ThemeArt.roundedPath(bezel, topLeft: 6, topRight: 6, bottomRight: 12, bottomLeft: 6)
+        ctx.saveGState()
+        ctx.addPath(bezelPath)
+        ctx.clip()
+        ctx.setFillColor(Ink.pewInk.cgColor)
+        ctx.fill(bezel)
+        ThemeArt.linearGradient(ctx, colors: [NSColor(hex: 0x4a2a78, alpha: 0.55), NSColor(hex: 0x4a2a78, alpha: 0)],
+                                from: CGPoint(x: 0, y: bezel.maxY), to: CGPoint(x: 0, y: bezel.maxY - 10))
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: bezel.minX - 3, y: bezel.minY - 3, width: bezel.width + 6, height: 10))
+        ctx.addPath(ThemeArt.roundedPath(bezel.insetBy(dx: -1, dy: -1), topLeft: 7, topRight: 7, bottomRight: 13, bottomLeft: 7))
+        ctx.setLineWidth(1.2)
+        ctx.setStrokeColor(NSColor(hex: 0xfffbd0, alpha: 0.9).cgColor)
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        let screen = imageArea.insetBy(dx: -3, dy: -3)
+        ctx.setFillColor(Ink.pewCyan.cgColor)
+        ctx.fill(screen)
+        ctx.setFillColor(Ink.pewNight.cgColor)
+        ctx.fill(imageArea)
+
+        for index in 0..<2 { drawHandPill(ctx, at: slimPill(index), tilt: 0, index: index) }
+        let buttons: [(Spot, ButtonGlyph)] = [(.buttonClose, .close), (.buttonCopy, .copy), (.buttonSend, .send)]
+        for (index, (spot, glyph)) in buttons.enumerated() {
+            let c = slimButton(index)
+            ctx.saveGState()
+            ctx.translateBy(x: c.x, y: c.y)
+            ctx.scaleBy(x: Self.slimButtonScale, y: Self.slimButtonScale)
+            drawRoundButton(ctx, center: .zero, glyph: glyph, down: pressed == spot)
+            ctx.restoreGState()
+        }
+    }
 
     private func drawDpad(_ ctx: CGContext) {
         let c = dpadCenter

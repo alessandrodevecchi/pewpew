@@ -304,6 +304,13 @@ final class PinWindow: NSPanel {
         settings.pinScreenEffect = on
         store.save(settings)
     }
+    /// Remembers the body chosen on a handheld pin, for the next pins.
+    static var storeSlim: (Bool) -> Void = { on in
+        let store = SettingsStore()
+        var settings = store.load()
+        settings.pinSlim = on
+        store.save(settings)
+    }
 
     static func pin(_ url: URL) {
         guard let image = NSImage(contentsOf: url) else { return }
@@ -312,8 +319,9 @@ final class PinWindow: NSPanel {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// `number`: forces the pin number, for snapshots.
-    init(fileURL: URL, image: NSImage, number: Int? = nil) {
+    /// `number`: forces the pin number, for snapshots. `slim`: the handheld's body; nil
+    /// takes the last one chosen.
+    init(fileURL: URL, image: NSImage, number: Int? = nil, slim: Bool? = nil) {
         self.fileURL = fileURL
         // Running pin number: one more than the highest pin still open.
         self.number = number ?? (PinWindow.open.map(\.number).max() ?? 0) + 1
@@ -322,9 +330,10 @@ final class PinWindow: NSPanel {
         let fit = min(1, screen.width * 0.5 / max(size.width, 1), screen.height * 0.5 / max(size.height, 1))
         size = NSSize(width: size.width * fit, height: size.height * fit)
         let style = Theme.palette.pinFrame
-        let inset = PinFrameView.insets(for: style)
+        let slim = style == .handheld && (slim ?? PinWindow.settings().pinSlim)
+        let inset = PinFrameView.insets(for: style, slim: slim)
         // Small captures get a frame big enough for its details; the image is centered in it.
-        let minImage = PinFrameView.minImageSize(for: style)
+        let minImage = PinFrameView.minImageSize(for: style, slim: slim)
         let imageSize = NSSize(width: max(size.width, minImage.width), height: max(size.height, minImage.height))
         size = NSSize(width: imageSize.width + inset.left + inset.right, height: imageSize.height + inset.top + inset.bottom)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
@@ -348,7 +357,7 @@ final class PinWindow: NSPanel {
         view.layer?.borderWidth = style == .plain ? 1 : 0
         view.layer?.borderColor = NSColor.separatorColor.cgColor
         view.owner = self
-        let frameView = PinFrameView(frame: NSRect(origin: .zero, size: size), style: style, imageView: view, number: self.number)
+        let frameView = PinFrameView(frame: NSRect(origin: .zero, size: size), style: style, imageView: view, number: self.number, slim: slim)
         frameView.onClose = { [weak self] in self?.closePin() }
         frameView.onCopy = { [weak self] in self?.copyImage() }
         frameView.onSend = { [weak self] in self?.sendToHerdr() }
@@ -361,6 +370,11 @@ final class PinWindow: NSPanel {
             self.screenEffect = on
         }
         frameView.screenEffect = PinWindow.settings().pinScreenEffect
+        frameView.onToggleSlim = { [weak self] in
+            guard let self, let frameView = self.frameView else { return }
+            self.setSlim(!frameView.slim)
+            PinWindow.storeSlim(frameView.slim)
+        }
         self.frameView = frameView
         frameView.onNudge = { [weak self] dx, dy in
             guard let self else { return }
@@ -389,6 +403,25 @@ final class PinWindow: NSPanel {
     override func scrollWheel(with event: NSEvent) {
         alphaValue = min(1, max(0.2, alphaValue + event.scrollingDeltaY * 0.01))
     }
+
+    /// Switches the handheld between its full and slim body. The image keeps its size and
+    /// its place on screen; the frame grows or shrinks around it.
+    func setSlim(_ on: Bool) {
+        guard let frameView, frameView.style == .handheld, frameView.slim != on else { return }
+        let old = PinFrameView.insets(for: .handheld, slim: frameView.slim)
+        let new = PinFrameView.insets(for: .handheld, slim: on)
+        let image = frameView.imageArea.size
+        let size = NSSize(width: image.width + new.left + new.right, height: image.height + new.top + new.bottom)
+        let origin = NSPoint(x: frame.minX + old.left - new.left, y: frame.minY + old.bottom - new.bottom)
+        frameView.slim = on
+        let minImage = PinFrameView.minImageSize(for: .handheld, slim: on)
+        contentAspectRatio = size
+        contentMinSize = NSSize(width: minImage.width + new.left + new.right,
+                                height: (minImage.width + new.left + new.right) * size.height / size.width)
+        setFrame(NSRect(origin: origin, size: size), display: true)
+    }
+
+    var isSlim: Bool { frameView?.slim ?? false }
 
     /// Scanlines or pixel grid over the image, in the frames that have one.
     var screenEffect: Bool {
@@ -423,6 +456,11 @@ final class PinWindow: NSPanel {
             let effect = menu.addItem(withTitle: style == .crt ? "Scanlines" : "Pixel Grid", action: #selector(toggleEffectFromMenu), keyEquivalent: "")
             effect.target = self
             effect.state = screenEffect ? .on : .off
+            if style == .handheld {
+                let slim = menu.addItem(withTitle: "Slim Body", action: #selector(toggleSlimFromMenu), keyEquivalent: "")
+                slim.target = self
+                slim.state = isSlim ? .on : .off
+            }
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: "Copy", action: #selector(copyImage), keyEquivalent: "").target = self
@@ -443,6 +481,7 @@ final class PinWindow: NSPanel {
     }
 
     @objc private func toggleEffectFromMenu() { frameView?.onToggleEffect?() }
+    @objc private func toggleSlimFromMenu() { frameView?.onToggleSlim?() }
 
     /// Drops the capture into the focused Herdr agent, as the preview's send button does.
     /// The pin stays open.

@@ -56,6 +56,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var sendAnimation: Bool
     /// Show the theme's screen effect over pinned captures: scanlines, pixel grid.
     public var pinScreenEffect: Bool
+    /// New handheld pins start with the slim body.
+    public var pinSlim: Bool
 
     public static let `default` = Settings(
         areaHotkey: .defaultAreaCapture,
@@ -77,7 +79,8 @@ public struct Settings: Codable, Equatable, Sendable {
         ocrJoinLines: false,
         theme: .pewpew,
         sendAnimation: true,
-        pinScreenEffect: false
+        pinScreenEffect: false,
+        pinSlim: false
     )
 
     public init(
@@ -87,7 +90,7 @@ public struct Settings: Codable, Equatable, Sendable {
         previewPlacement: PreviewPlacement = .corner, showPreview: Bool = true, copyAfterCapture: Bool = false,
         saveAfterCapture: Bool = false, openEditorAfterCapture: Bool = false, windowShadow: Bool = true,
         ocrJoinLines: Bool = false, theme: AppTheme = .pewpew, sendAnimation: Bool = true,
-        pinScreenEffect: Bool = false
+        pinScreenEffect: Bool = false, pinSlim: Bool = false
     ) {
         self.areaHotkey = areaHotkey
         self.windowHotkey = windowHotkey
@@ -109,6 +112,7 @@ public struct Settings: Codable, Equatable, Sendable {
         self.theme = theme
         self.sendAnimation = sendAnimation
         self.pinScreenEffect = pinScreenEffect
+        self.pinSlim = pinSlim
     }
 
     // Missing keys fall back to the defaults, so older stored settings keep working.
@@ -142,12 +146,13 @@ public struct Settings: Codable, Equatable, Sendable {
         theme = (try? c.decodeIfPresent(AppTheme.self, forKey: .theme)) ?? d.theme
         sendAnimation = try c.decodeIfPresent(Bool.self, forKey: .sendAnimation) ?? d.sendAnimation
         pinScreenEffect = try c.decodeIfPresent(Bool.self, forKey: .pinScreenEffect) ?? d.pinScreenEffect
+        pinSlim = try c.decodeIfPresent(Bool.self, forKey: .pinSlim) ?? d.pinSlim
     }
 
     enum CodingKeys: String, CodingKey {
         case areaHotkey, windowHotkey, textHotkey, sendLatestHotkey, saveFolder, retentionDays, previewCorner
         case autoCloseSeconds, closeAfterDrag, playSound, previewPlacement, showPreview, copyAfterCapture
-        case saveAfterCapture, openEditorAfterCapture, windowShadow, ocrJoinLines, theme, sendAnimation, pinScreenEffect
+        case saveAfterCapture, openEditorAfterCapture, windowShadow, ocrJoinLines, theme, sendAnimation, pinScreenEffect, pinSlim
     }
 
     // Written by hand so that a cleared shortcut is stored as null, not left out (which
@@ -174,6 +179,7 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(theme, forKey: .theme)
         try c.encode(sendAnimation, forKey: .sendAnimation)
         try c.encode(pinScreenEffect, forKey: .pinScreenEffect)
+        try c.encode(pinSlim, forKey: .pinSlim)
     }
 
     /// `saveFolder` with `~` expanded.
