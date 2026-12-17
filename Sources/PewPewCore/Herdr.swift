@@ -40,7 +40,7 @@ public struct HerdrTerminal: Decodable, Equatable, Sendable {
         return !["zsh", "bash", "sh", "fish"].contains(agent)
     }
 
-    /// Menu label, for example `gitlab / release notes (claude-code)`.
+    /// Menu label, for example `webapp / release notes (claude-code)`.
     public var label: String {
         let place = self.where ?? name ?? address
         if let agent { return "\(place) (\(agent))" }
