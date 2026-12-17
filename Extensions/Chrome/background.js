@@ -22,7 +22,7 @@ async function run(mode, tab) {
       },
       args: [mode],
     });
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["picker.js"] });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["themes.js", "picker.js"] });
   } catch (e) {
     // chrome:// pages and the Web Store do not allow scripts or screenshots.
     flag(tab.id, `Cannot capture this page: ${e.message}`);
@@ -76,6 +76,8 @@ async function send(tab, png, action = "app") {
       title: tab.title,
     });
     if (!reply?.ok) throw new Error(reply?.error ?? "PewPew did not answer");
+    // The reply carries the app's theme, used by the menu and the capture overlay.
+    if (reply.theme) chrome.storage.local.set({ appTheme: reply.theme });
     chrome.action.setBadgeText({ tabId: tab.id, text: "" });
   } catch (e) {
     flag(tab.id, e.message);

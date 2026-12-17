@@ -16,6 +16,19 @@
       </header>
 
       <section>
+        <h2>Look</h2>
+        <label class="row">
+          <span>
+            <strong>Theme</strong>
+            <small>The menu, this page and the capture overlay. "As in PewPew" follows the app's theme.</small>
+          </span>
+          <select id="theme">
+            <option value="app">As in PewPew</option>
+          </select>
+        </label>
+      </section>
+
+      <section>
         <h2>Capture</h2>
         <label class="row">
           <input type="checkbox" id="hideFloating" />
@@ -92,6 +105,7 @@
 
       <p id="saved" aria-live="polite"></p>
     </main>
+    <script src="themes.js"></script>
     <script src="captures.js"></script>
     <script src="options.js"></script>
   </body>

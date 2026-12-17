@@ -45,4 +45,5 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
+PEWPEW_THEMES.start();
 render();

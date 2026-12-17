@@ -8,6 +8,7 @@ import PewPewCore
 /// with an optional `"action":"edit"`, or `{"type":"ping"}` to check the connection.
 /// The host saves the PNG in the captures folder and tells the running app, which shows
 /// the preview. When the app is not running, the image opens in the editor instead.
+/// Every reply carries the app's theme, which the extension uses for its own look.
 enum ChromeHost {
     static let captureNotification = Notification.Name("dev.pewpew.app.chrome-capture")
     /// Closes the preview of the file in `object`; tests use it to clean up after themselves.
@@ -22,7 +23,7 @@ enum ChromeHost {
             let message = try readMessage()
             if message["type"] as? String == "ping" {
                 let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-                writeMessage(["ok": true, "version": version])
+                writeMessage(["ok": true, "version": version, "theme": theme])
                 exit(0)
             }
             guard message["type"] as? String == "capture",
@@ -61,12 +62,15 @@ enum ChromeHost {
                     captureNotification, object: url.path, userInfo: ["action": action],
                     deliverImmediately: true)
             }
-            writeMessage(["ok": true, "path": url.path])
+            writeMessage(["ok": true, "path": url.path, "theme": theme])
         } catch {
             writeMessage(["ok": false, "error": "\(error)"])
         }
         exit(0)
     }
+
+    /// The theme chosen in PewPew's settings.
+    private static var theme: String { SettingsStore().load().theme.rawValue }
 
     private struct HostError: Error, CustomStringConvertible {
         let description: String

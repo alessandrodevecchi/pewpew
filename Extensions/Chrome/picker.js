@@ -308,11 +308,20 @@
 
   // MARK: Overlay
 
-  const accent = "#ffe600";
-  const ink = "#6a12b8";
+  // Colors of the theme: the extension's choice or the app's (themes.js).
+  const themes = self.PEWPEW_THEMES;
+  const theme = themes ? themes.themes[await themes.current()] : null;
+  const look = theme?.overlay ?? {
+    accent: "#ffe600",
+    fill: "rgba(255,230,0,.14)",
+    chip: "#6a12b8",
+    chipText: "#ffe600",
+    dim: "rgba(20,0,40,.28)",
+  };
+  const accent = look.accent;
   const fixed = "position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;";
   const chip =
-    `background:${ink};color:${accent};font:600 11px/1.6 ui-monospace,Menlo,monospace;` +
+    `background:${look.chip};color:${look.chipText};font:600 11px/1.6 ${theme?.font ?? "ui-monospace,Menlo,monospace"};` +
     "padding:1px 6px;border-radius:3px;white-space:nowrap;";
 
   function makeHint(text) {
@@ -345,7 +354,7 @@
     const hint = makeHint("PewPew  ·  ↑ parent  ↓ child  ·  click capture  ·  Esc cancel");
     box.style.cssText =
       fixed +
-      `outline:2px solid ${accent};outline-offset:-1px;background:rgba(255,230,0,.14);` +
+      `outline:2px solid ${accent};outline-offset:-1px;background:${look.fill};` +
       "transition:all 60ms ease-out;";
     label.style.cssText = fixed + chip;
     document.documentElement.append(box, label, hint);
@@ -454,7 +463,7 @@
     const rect = document.createElement("div");
     const label = document.createElement("div");
     const hint = makeHint("PewPew  ·  drag an area, scroll to extend it  ·  Esc cancel");
-    const dim = "rgba(20,0,40,.28)";
+    const dim = look.dim;
     shade.style.cssText = fixed + `inset:0;pointer-events:auto;cursor:crosshair;background:${dim};`;
     rect.style.cssText =
       fixed +
