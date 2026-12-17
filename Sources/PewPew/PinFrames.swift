@@ -303,7 +303,7 @@ final class PinFrameView: NSView {
     private static let slimButtonScale: CGFloat = 18.0 / 28.0
     /// Buttons in a row, from the left: close, copy, send.
     private func slimButton(_ index: Int) -> NSPoint {
-        NSPoint(x: slimBody.maxX - 18 - CGFloat(2 - index) * 23, y: slimRowY + 1)
+        NSPoint(x: slimBody.maxX - 23 - CGFloat(2 - index) * 23, y: slimRowY + 1)
     }
     private func slimPill(_ index: Int) -> NSPoint {
         NSPoint(x: slimBody.minX + 20 + CGFloat(index) * 25, y: slimRowY - 4)
@@ -877,12 +877,12 @@ final class PinFrameView: NSView {
         // Hard pink shadow, closer than the full body's.
         ctx.saveGState()
         ctx.translateBy(x: 4, y: -4)
-        ctx.addPath(ThemeArt.roundedPath(body, topLeft: 13, topRight: 13, bottomRight: 23, bottomLeft: 13))
+        ctx.addPath(ThemeArt.roundedPath(body, topLeft: 13, topRight: 13, bottomRight: 19, bottomLeft: 13))
         ctx.setFillColor(Ink.pewPink.cgColor)
         ctx.fillPath()
         ctx.restoreGState()
 
-        let shell = ThemeArt.roundedPath(body.insetBy(dx: 1.5, dy: 1.5), topLeft: 12, topRight: 12, bottomRight: 22, bottomLeft: 12)
+        let shell = ThemeArt.roundedPath(body.insetBy(dx: 1.5, dy: 1.5), topLeft: 12, topRight: 12, bottomRight: 18, bottomLeft: 12)
         ctx.saveGState()
         ctx.addPath(shell)
         ctx.clip()
@@ -890,7 +890,7 @@ final class PinFrameView: NSView {
         ctx.fill(body)
         ThemeArt.linearGradient(ctx, colors: [NSColor(hex: 0xfff9b8, alpha: 0.4), NSColor(hex: 0xfff9b8, alpha: 0), NSColor(hex: 0xe59a00, alpha: 0.36)],
                                 locations: [0, 0.38, 1], from: CGPoint(x: body.minX, y: body.maxY), to: CGPoint(x: body.maxX, y: body.minY))
-        let lip = ThemeArt.roundedPath(body.insetBy(dx: 5, dy: 5), topLeft: 8, topRight: 8, bottomRight: 18, bottomLeft: 8)
+        let lip = ThemeArt.roundedPath(body.insetBy(dx: 5, dy: 5), topLeft: 8, topRight: 8, bottomRight: 14, bottomLeft: 8)
         ctx.saveGState()
         ctx.addPath(lip)
         ctx.setLineWidth(1.5)
