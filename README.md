@@ -32,7 +32,7 @@ Each capture appears as a floating preview. Drag it into any app, or hover it fo
 
 In the editor, objects stay editable: pick the select tool (`V`) to move, reshape, recolor or delete them (`⌫`), and double-click text to change it. Crop (`C`) by dragging the edges. Drag the hand icon into any app to use the edited image directly.
 
-The bottom row beautifies the image: a background with padding, rounded corners and a shadow, or one of the pin frames around it (handheld, slim handheld, CRT, board), with or without the pixel grid or scanlines. The frame is saved into the image.
+The bottom row beautifies the image: a background with padding, rounded corners and a shadow, or one of the pin frames around it (handheld, slim handheld, CRT, board, light or dark glass), with or without the pixel grid or scanlines. The glass card blurs the background behind it, or stays translucent on a transparent background. The frame is saved into the image.
 
 Shortcuts, save folder, retention, preview position and what happens after a capture are in Settings, from the menu bar icon.
 

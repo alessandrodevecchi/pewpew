@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -46,7 +47,7 @@ public enum BeautifyBackground: String, Codable, CaseIterable, Sendable {
 
 /// A pin frame drawn around a beautified capture, as the pins draw it.
 public enum BeautifyFrame: String, Codable, CaseIterable, Sendable {
-    case none, handheld, handheldGrid, slimHandheld, slimHandheldGrid, crt, crtScanlines, board
+    case none, handheld, handheldGrid, slimHandheld, slimHandheldGrid, crt, crtScanlines, board, glass, glassDark
 
     public var title: String {
         switch self {
@@ -58,11 +59,16 @@ public enum BeautifyFrame: String, Codable, CaseIterable, Sendable {
         case .crt: return "CRT"
         case .crtScanlines: return "CRT Lines"
         case .board: return "Board"
+        case .glass: return "Glass"
+        case .glassDark: return "Glass Dark"
         }
     }
 
     /// Whether the frame's screen effect is on: the pixel grid or the scanlines.
     public var hasScreenEffect: Bool { self == .handheldGrid || self == .slimHandheldGrid || self == .crtScanlines }
+
+    /// A translucent card: the background behind it is blurred.
+    public var isGlass: Bool { self == .glass || self == .glassDark }
 }
 
 public struct BeautifyOptions: Codable, Equatable, Sendable {
@@ -109,10 +115,13 @@ public struct EdgeInsets: Equatable, Sendable {
 public struct Composition: @unchecked Sendable {
     public let image: CGImage
     public let offset: CGPoint
+    /// Corner radius of a glass frame's card, in pixels; 0 for everything else.
+    public let glassRadius: CGFloat
 
-    public init(image: CGImage, offset: CGPoint) {
+    public init(image: CGImage, offset: CGPoint, glassRadius: CGFloat = 0) {
         self.image = image
         self.offset = offset
+        self.glassRadius = glassRadius
     }
 }
 
@@ -211,7 +220,16 @@ public enum ImageComposer {
         }
 
         let rect = CGRect(x: insets.left, y: insets.bottom, width: size.width, height: size.height)
-        if framed != nil {
+        if let framed {
+            // Frosted glass: the background shows through the card, blurred.
+            if framed.glassRadius > 0, o.background.hasPadding, o.background != .transparent,
+               let backdrop = ctx.makeImage(), let blurred = blur(backdrop, radius: framed.glassRadius * 1.2) {
+                ctx.saveGState()
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: framed.glassRadius, cornerHeight: framed.glassRadius, transform: nil))
+                ctx.clip()
+                ctx.draw(blurred, in: all)
+                ctx.restoreGState()
+            }
             // The frame's own outline casts the shadow.
             ctx.saveGState()
             if o.shadow, o.background.hasPadding {
@@ -242,6 +260,16 @@ public enum ImageComposer {
         ctx.restoreGState()
         guard let image = ctx.makeImage() else { return nil }
         return Composition(image: image, offset: offset)
+    }
+
+    /// A Gaussian blur that keeps the image's size; the edges do not fade.
+    static func blur(_ image: CGImage, radius: CGFloat) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
+        filter.setValue(input.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        guard let output = filter.outputImage?.cropped(to: input.extent) else { return nil }
+        return CIContext(options: [.useSoftwareRenderer: false]).createCGImage(output, from: input.extent)
     }
 
     static func aspectFill(_ image: CGImage, in rect: CGRect) -> CGRect {

@@ -14,6 +14,13 @@ extension DebugSnapshot {
         // Beautify frames, as the editor exports them.
         if let base = ImageComposer.loadImage(sample) {
             let small = ImageComposer.loadImage(sample).flatMap { $0.cropping(to: CGRect(x: 0, y: 0, width: 300, height: 140)) }
+            // Glass over a busy background, where the blur shows.
+            if let small = base.cropping(to: CGRect(x: 0, y: 0, width: 900, height: 500)),
+               let image = ImageComposer.compose(base: small, crop: nil, annotations: [],
+                                                 beautify: BeautifyOptions(background: .custom, padding: 0.15, frame: .glass),
+                                                 backgroundImage: base)?.image {
+                try? ImageComposer.writePNG(image, to: dir.appendingPathComponent("frame-glass-photo.png"))
+            }
             for frame in BeautifyFrame.allCases where frame != .none {
                 let options = BeautifyOptions(background: .sunset, frame: frame)
                 if let image = ImageComposer.compose(base: base, annotations: [], beautify: options) {

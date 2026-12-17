@@ -17,6 +17,7 @@ enum BeautifyFrames {
         case .slimHandheld, .slimHandheldGrid: return (.handheld, true)
         case .crt, .crtScanlines: return (.crt, false)
         case .board: return (.metalBoard, false)
+        case .glass, .glassDark: return (.glass, false)
         }
     }
 
@@ -40,6 +41,10 @@ enum BeautifyFrames {
         imageView.layer?.masksToBounds = true
         let view = PinFrameView(frame: NSRect(origin: .zero, size: size), style: style, imageView: imageView, slim: slim)
         view.showsLabels = false
+        if frame.isGlass {
+            view.appearance = NSAppearance(named: frame == .glassDark ? .darkAqua : .aqua)
+            view.dropVisualEffect()
+        }
         view.screenEffect = frame.hasScreenEffect
         view.layoutSubtreeIfNeeded()
 
@@ -50,6 +55,7 @@ enum BeautifyFrames {
         rep.size = size
         view.cacheDisplay(in: view.bounds, to: rep)
         guard let framed = rep.cgImage else { return nil }
-        return Composition(image: framed, offset: CGPoint(x: (inset.left * s).rounded(), y: (inset.bottom * s).rounded()))
+        return Composition(image: framed, offset: CGPoint(x: (inset.left * s).rounded(), y: (inset.bottom * s).rounded()),
+                           glassRadius: frame.isGlass ? 16 * s : 0)
     }
 }

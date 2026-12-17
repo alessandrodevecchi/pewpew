@@ -37,8 +37,8 @@ final class PinFrameView: NSView {
         }
     }
     var menuProvider: (() -> NSMenu)?
-    /// The pin number labels ("PIN 01 · ON TOP", "Pin Nº 1"). Off when the frame is drawn into
-    /// an exported image.
+    /// The pin labels ("PIN 01 · ON TOP", "Pin Nº 1", "Pinned"). Off when the frame is drawn
+    /// into an exported image.
     var showsLabels = true
 
     private var overlay: PinOverlayView?
@@ -189,6 +189,18 @@ final class PinFrameView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// For an exported image: the visual effect view blurs the desktop and does not draw
+    /// offscreen, so the glass card falls back to its translucent fill, with the label and
+    /// the controls moved onto the frame under the image.
+    func dropVisualEffect() {
+        guard let glass, let glassChrome else { return }
+        glassChrome.removeFromSuperview()
+        addSubview(glassChrome, positioned: .below, relativeTo: imageView)
+        glassChrome.frame = bounds
+        glass.removeFromSuperview()
+        self.glass = nil
+    }
 
     override var mouseDownCanMoveWindow: Bool { true }
 
@@ -1110,7 +1122,7 @@ final class PinFrameView: NSView {
             pin.draw(in: NSRect(x: x, y: rowY - s.height / 2, width: s.width, height: s.height))
             x += s.width + 6
         }
-        if x + title.size().width < controlStrip.minX - 8 {
+        if showsLabels, x + title.size().width < controlStrip.minX - 8 {
             title.draw(at: NSPoint(x: x, y: rowY - title.size().height / 2))
         }
         drawControlStrip(ctx)

@@ -562,7 +562,7 @@ final class DragOutView: NSView, NSDraggingSource {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private let icon = NSImageView(image: NSImage(systemSymbolName: "square.and.arrow.up.on.square", accessibilityDescription: "Drag out")!)
+    private let icon = NSImageView(image: NSImage(systemSymbolName: "hand.raised.fingers.spread", accessibilityDescription: "Drag out")!)
     private var hovering = false { didSet { updateFill() } }
 
     func updateFill() {
