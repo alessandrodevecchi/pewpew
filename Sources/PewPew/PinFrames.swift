@@ -306,7 +306,7 @@ final class PinFrameView: NSView {
         NSPoint(x: slimBody.maxX - 23 - CGFloat(2 - index) * 23, y: slimRowY + 1)
     }
     private func slimPill(_ index: Int) -> NSPoint {
-        NSPoint(x: slimBody.minX + 20 + CGFloat(index) * 25, y: slimRowY - 4)
+        NSPoint(x: slimBody.minX + 23 + CGFloat(index) * 25, y: slimRowY - 4)
     }
 
     private func rect(of spot: Spot) -> NSRect {
