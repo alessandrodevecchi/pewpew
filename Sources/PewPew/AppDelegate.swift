@@ -73,7 +73,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forName: ChromeHost.captureNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let path = note.object as? String else { return }
-            MainActor.assumeIsolated { self?.showChromeCapture(URL(fileURLWithPath: path)) }
+            let edit = note.userInfo?["action"] as? String == "edit"
+            MainActor.assumeIsolated { self?.showChromeCapture(URL(fileURLWithPath: path), edit: edit) }
+        }
+
+        DistributedNotificationCenter.default().addObserver(
+            forName: ChromeHost.closeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let path = note.object as? String else { return }
+            MainActor.assumeIsolated { self?.previews.closePreviews(of: URL(fileURLWithPath: path)) }
         }
 
         cleanUp()
@@ -207,12 +215,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func showChromeCapture(_ url: URL) {
+    private func showChromeCapture(_ url: URL, edit: Bool) {
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
         let folder = store.directory.standardizedFileURL.resolvingSymlinksInPath()
         guard file.deletingLastPathComponent() == folder,
               FileManager.default.fileExists(atPath: file.path) else { return }
-        afterCapture(file, endedAt: NSEvent.mouseLocation)
+        if edit {
+            previews.edit(file)
+        } else {
+            afterCapture(file, endedAt: NSEvent.mouseLocation)
+        }
     }
 
     @objc private func sendLatestTapped() { sendLatest() }

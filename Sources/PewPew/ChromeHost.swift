@@ -4,11 +4,14 @@ import PewPewCore
 /// Chrome native messaging host for the PewPew Chrome extension.
 ///
 /// Chrome starts the PewPew binary with the extension origin as its first argument and
-/// writes one length-prefixed JSON message to stdin: `{"type":"capture","png":"<base64>"}`.
+/// writes one length-prefixed JSON message to stdin: `{"type":"capture","png":"<base64>"}`,
+/// with an optional `"action":"edit"`, or `{"type":"ping"}` to check the connection.
 /// The host saves the PNG in the captures folder and tells the running app, which shows
 /// the preview. When the app is not running, the image opens in the editor instead.
 enum ChromeHost {
     static let captureNotification = Notification.Name("dev.pewpew.app.chrome-capture")
+    /// Closes the preview of the file in `object`; tests use it to clean up after themselves.
+    static let closeNotification = Notification.Name("dev.pewpew.app.close-preview")
 
     static func isRequested(_ arguments: [String] = CommandLine.arguments) -> Bool {
         arguments.dropFirst().first?.hasPrefix("chrome-extension://") == true
@@ -17,12 +20,28 @@ enum ChromeHost {
     static func run() -> Never {
         do {
             let message = try readMessage()
+            if message["type"] as? String == "ping" {
+                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+                writeMessage(["ok": true, "version": version])
+                exit(0)
+            }
             guard message["type"] as? String == "capture",
                   let base64 = message["png"] as? String,
                   let png = Data(base64Encoded: base64), png.starts(with: [0x89, 0x50, 0x4E, 0x47])
             else { throw HostError("expected a PNG capture") }
 
-            let store = CaptureStore.standard(bundleIdentifier: "dev.pewpew.app")
+            var store = CaptureStore.standard(bundleIdentifier: "dev.pewpew.app")
+            #if DEBUG
+            // Automated tests write to their own folder and leave the running app alone.
+            if let dir = ProcessInfo.processInfo.environment["PEWPEW_TEST_CAPTURES"] {
+                store = CaptureStore(directory: URL(fileURLWithPath: dir))
+                try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+                let url = store.newCaptureURL()
+                try png.write(to: url)
+                writeMessage(["ok": true, "path": url.path])
+                exit(0)
+            }
+            #endif
             try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
             let url = store.newCaptureURL()
             try png.write(to: url)
@@ -36,8 +55,11 @@ enum ChromeHost {
                 try process.run()
                 process.waitUntilExit()
             } else {
+                // "edit" opens the editor; anything else follows the app's settings.
+                let action = message["action"] as? String == "edit" ? "edit" : "app"
                 DistributedNotificationCenter.default().postNotificationName(
-                    captureNotification, object: url.path, userInfo: nil, deliverImmediately: true)
+                    captureNotification, object: url.path, userInfo: ["action": action],
+                    deliverImmediately: true)
             }
             writeMessage(["ok": true, "path": url.path])
         } catch {

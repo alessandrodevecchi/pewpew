@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "PewPew for Chrome",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pick an element on the page and send it to PewPew as a screenshot.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr4kwDdeuOEU2ZcnMqac8PxtcKG+rPYIpqgZIXxKj0qPHTmD8wKeRBgMZ6PQdzgltuCQEfomlotmblMcEMJAPZHhL+/Pc6Ph5zN6/MfnQCCMv/KCnIM2ehp7bXr8V38T5CZPWhEfM4sLRZXEZmhA7PhpVE0RYzDBQUH58cVam9iWugFsw8skLyK1+hKmg8jGsNiCQOtCFT95eQcdzuhFecIMF2yg6XXIpFCQY+NOvIfysoMBpTZnasAFCOsd+xuH6REO3GiULJKTLcOlvK1NYnHMp+Ru+0G42f9k/QSipDfFdimWivO6fwy4DSDUCIyUYG3KwJNzEOz/HbNLEfMZcfQIDAQAB",
-  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
   "background": {
     "service_worker": "background.js"
   },
@@ -26,5 +26,9 @@
   "icons": {
     "32": "icon32.png",
     "128": "icon128.png"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   }
 }

@@ -33,7 +33,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     return true; // reply is async
   }
-  if (msg?.type === "pewpew-send") send(sender.tab, msg.png);
+  if (msg?.type === "pewpew-send") send(sender.tab, msg.png, msg.action);
+  if (msg?.type === "pewpew-error") flag(sender.tab.id, msg.message);
 });
 
 async function shot(tab) {
@@ -43,11 +44,13 @@ async function shot(tab) {
   return chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
 }
 
-async function send(tab, png) {
+// action: "app" follows PewPew's after-capture settings, "edit" opens the editor.
+async function send(tab, png, action = "app") {
   try {
     const reply = await chrome.runtime.sendNativeMessage(HOST, {
       type: "capture",
       png,
+      action,
       url: tab.url,
       title: tab.title,
     });
