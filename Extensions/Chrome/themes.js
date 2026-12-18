@@ -10,18 +10,18 @@ self.PEWPEW_THEMES ??= (() => {
       dark: { bg: "#1e1e1e", text: "#f5f5f7", muted: "#98989d", line: "#3a3a3c", hover: "#2c2c2e", ink: "#0a84ff", onInk: "#ffffff" },
       overlay: { accent: "#007aff", fill: "rgba(0,122,255,.12)", chip: "#1d1d1f", chipText: "#ffffff", dim: "rgba(0,0,0,.25)" },
     },
-    quiver: {
-      label: "Quiver",
-      font: "'New York', 'Iowan Old Style', Georgia, serif",
-      light: { bg: "#fffaf2", text: "#291c12", muted: "#7a5a3a", line: "#e3cfb3", hover: "#f5e8d4", ink: "#a33b29", onInk: "#fff6e6" },
-      overlay: { accent: "#a33b29", fill: "rgba(163,59,41,.12)", chip: "#291c12", chipText: "#fff6e6", dim: "rgba(41,28,18,.3)" },
-    },
     nock: {
       label: "Nock",
       font: sans,
       light: { bg: "#f6f6f8", text: "#1d1d1f", muted: "#6e6e73", line: "#dcdce0", hover: "#e9e9ee", ink: "#0063d1", onInk: "#ffffff" },
       dark: { bg: "#232326", text: "#f5f5f7", muted: "#98989d", line: "#3a3a3e", hover: "#303034", ink: "#3b8cff", onInk: "#ffffff" },
       overlay: { accent: "#0063d1", fill: "rgba(0,99,209,.1)", chip: "rgba(30,30,32,.88)", chipText: "#ffffff", dim: "rgba(0,0,0,.2)" },
+    },
+    quiver: {
+      label: "Quiver",
+      font: "'New York', 'Iowan Old Style', Georgia, serif",
+      light: { bg: "#fffaf2", text: "#291c12", muted: "#7a5a3a", line: "#e3cfb3", hover: "#f5e8d4", ink: "#a33b29", onInk: "#fff6e6" },
+      overlay: { accent: "#a33b29", fill: "rgba(163,59,41,.12)", chip: "#291c12", chipText: "#fff6e6", dim: "rgba(41,28,18,.3)" },
     },
     tracer: {
       label: "Tracer",
