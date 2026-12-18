@@ -44,6 +44,12 @@ Pins keep a capture on top of everything, with its own send, copy and close butt
 
 <p align="center"><img src="docs/images/pin.png" alt="A pinned capture over a terminal" width="560"></p>
 
+## Chrome extension
+
+The companion extension in [`Extensions/Chrome`](Extensions/Chrome/README.md) captures an element of a web page, an area, the visible part or the whole page, including a panel that scrolls on its own. The capture opens in PewPew like any other, with the same preview, editor and send to Herdr. The extension's menu and toolbar icon follow the app's theme, and it works only on the tab where you use it.
+
+Install the app first, then register the native messaging host once with `./Scripts/install-chrome-host.sh` and load the folder as an unpacked extension. The extension's README has the steps and options.
+
 ## Build
 
 Requires macOS 15 or later and the Xcode Command Line Tools.
