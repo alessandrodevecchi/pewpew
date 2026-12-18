@@ -3,7 +3,7 @@ import Foundation
 /// Visual theme for previews, pins, toasts, the menu bar icon and the send animation.
 /// The candidate app names double as theme names until one becomes the default.
 public enum AppTheme: String, Codable, CaseIterable, Sendable {
-    case system, quiver, nock, tracer, pewpew
+    case system, nock, quiver, tracer, pewpew
 
     public var title: String {
         switch self {
