@@ -72,6 +72,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sendHotkey = GlobalHotkey(id: 4) { [weak self] in self?.sendLatest() }
         registerHotkeys()
 
+        // Element captures from the Chrome extension, saved by `ChromeHost`. Only files in
+        // the captures folder are shown, whoever posts the notification.
+        DistributedNotificationCenter.default().addObserver(
+            forName: ChromeHost.captureNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let path = note.object as? String else { return }
+            let edit = note.userInfo?["action"] as? String == "edit"
+            MainActor.assumeIsolated { self?.showChromeCapture(URL(fileURLWithPath: path), edit: edit) }
+        }
+
+        DistributedNotificationCenter.default().addObserver(
+            forName: ChromeHost.closeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let path = note.object as? String else { return }
+            MainActor.assumeIsolated { self?.previews.closePreviews(of: URL(fileURLWithPath: path)) }
+        }
+
         cleanUp()
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.cleanUp() }
@@ -200,6 +217,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             previews.show(url, near: point)
         } else if settings.copyAfterCapture {
             Toast.show("Copied")
+        }
+    }
+
+    private func showChromeCapture(_ url: URL, edit: Bool) {
+        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        let folder = store.directory.standardizedFileURL.resolvingSymlinksInPath()
+        guard file.deletingLastPathComponent() == folder,
+              FileManager.default.fileExists(atPath: file.path) else { return }
+        if edit {
+            previews.edit(file)
+        } else {
+            afterCapture(file, endedAt: NSEvent.mouseLocation)
         }
     }
 

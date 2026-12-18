@@ -94,6 +94,14 @@ final class PreviewManager: PreviewPanelDelegate {
         }
     }
 
+    /// Closes the previews of `url`, for example after an automated test.
+    func closePreviews(of url: URL) {
+        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        for panel in panels where panel.fileURL.standardizedFileURL.resolvingSymlinksInPath() == file {
+            close(panel)
+        }
+    }
+
     private func close(_ panel: PreviewPanel) {
         panel.cancelAutoClose()
         panel.orderOut(nil)

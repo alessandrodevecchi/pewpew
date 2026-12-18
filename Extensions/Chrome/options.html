@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>PewPew for Chrome</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icon128.png" alt="" width="56" height="56" />
+        <div>
+          <h1>PewPew for Chrome</h1>
+          <p>Pick an element on the page and PewPew shows it as a capture.</p>
+        </div>
+      </header>
+
+      <section>
+        <h2>Look</h2>
+        <label class="row">
+          <span>
+            <strong>Theme</strong>
+            <small>The menu, this page and the capture overlay. "As in PewPew" follows the app's theme.</small>
+          </span>
+          <select id="theme">
+            <option value="app">As in PewPew</option>
+          </select>
+        </label>
+      </section>
+
+      <section>
+        <h2>Capture</h2>
+        <label class="row">
+          <input type="checkbox" id="hideFloating" />
+          <span>
+            <strong>Hide fixed and sticky elements</strong>
+            <small>Headers and banners outside the element do not cover it or repeat.</small>
+          </span>
+        </label>
+        <label class="row">
+          <input type="checkbox" id="scrollContent" />
+          <span>
+            <strong>Capture all the content of scrolling elements</strong>
+            <small
+              >A list or code block with its own scrollbar is captured whole, not only the visible
+              part.</small
+            >
+          </span>
+        </label>
+        <label class="row">
+          <span>
+            <strong>Margin around the element</strong>
+            <small>Page content kept around the element, in CSS pixels.</small>
+          </span>
+          <select id="padding">
+            <option value="0">None</option>
+            <option value="8">8 px</option>
+            <option value="16">16 px</option>
+            <option value="32">32 px</option>
+          </select>
+        </label>
+        <label class="row">
+          <span>
+            <strong>Maximum length</strong>
+            <small>Long and endless pages stop here, in page pixels, in height and width. 0 means no limit.</small>
+          </span>
+          <input id="maxLength" type="number" min="0" step="1000" />
+        </label>
+        <label class="row">
+          <span>
+            <strong>After the capture</strong>
+            <small>"As in PewPew" follows the app's after-capture settings.</small>
+          </span>
+          <select id="afterCapture">
+            <option value="app">As in PewPew</option>
+            <option value="edit">Open the editor</option>
+          </select>
+        </label>
+      </section>
+
+      <section>
+        <h2>Shortcuts</h2>
+        <div id="shortcuts"></div>
+        <div class="row">
+          <span>
+            <small>Chrome manages extension shortcuts.</small>
+          </span>
+          <button id="editShortcut" type="button">Change</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Connection to PewPew</h2>
+        <div class="row">
+          <span>
+            <strong id="status">Not checked</strong>
+            <small id="statusDetail"
+              >The app must be installed and its Chrome host registered with
+              <code>Scripts/install-chrome-host.sh</code>.</small
+            >
+          </span>
+          <button id="check" type="button">Check</button>
+        </div>
+      </section>
+
+      <p id="saved" aria-live="polite"></p>
+    </main>
+    <script src="themes.js"></script>
+    <script src="captures.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>
