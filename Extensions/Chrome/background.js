@@ -1,6 +1,8 @@
 // Runs the captures chosen in the popup or by shortcut, and hands each PNG to the
 // PewPew app through Chrome native messaging (host "dev.pewpew.app", installed by
 // Scripts/install-chrome-host.sh).
+importScripts("themes.js");
+
 const HOST = "dev.pewpew.app";
 const MODES = ["element", "page", "visible", "area"];
 
@@ -97,3 +99,10 @@ function flag(tabId, message) {
   chrome.action.setBadgeText({ tabId, text: "!" });
   chrome.action.setTitle({ tabId, title: `PewPew: ${message}` });
 }
+
+// The toolbar icon follows the theme: the extension's own choice or the app's last one.
+chrome.runtime.onStartup.addListener(() => PEWPEW_THEMES.showIcon());
+chrome.runtime.onInstalled.addListener(() => PEWPEW_THEMES.showIcon());
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.theme || changes.appTheme) PEWPEW_THEMES.showIcon();
+});

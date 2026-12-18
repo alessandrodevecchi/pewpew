@@ -75,5 +75,12 @@ self.PEWPEW_THEMES ??= (() => {
     }
   }
 
-  return { themes, current, remember, apply, start };
+  // The toolbar button shows the theme's icon (icons/ is written by
+  // `PewPew --extension-icons Extensions/Chrome/icons`).
+  async function showIcon() {
+    const name = await current();
+    await chrome.action?.setIcon({ path: { 16: `icons/${name}-16.png`, 32: `icons/${name}-32.png` } });
+  }
+
+  return { themes, current, remember, apply, start, showIcon };
 })();

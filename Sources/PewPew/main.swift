@@ -11,7 +11,7 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     BeautifyFrames.install()
     #if DEBUG
-    if DebugSnapshot.runIfRequested() { exit(0) }
+    if DebugSnapshot.runIfRequested() || DebugExtensionIcons.runIfRequested() { exit(0) }
     #endif
     let delegate = AppDelegate()
     app.delegate = delegate

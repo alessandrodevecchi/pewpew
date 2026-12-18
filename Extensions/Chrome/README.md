@@ -60,7 +60,7 @@ Elements are captured whole:
 
 Right-click the toolbar button and choose Options, or open the extension's details in `chrome://extensions`. The options page sets:
 
-- the theme of the menu, the options page and the capture overlay: the same as PewPew by default, or one of its five themes;
+- the theme of the menu, the options page, the capture overlay and the toolbar icon: the same as PewPew by default, or one of its five themes;
 - whether fixed and sticky elements are hidden;
 - whether scrolling elements are captured with all of their content;
 - a margin of page content around the element;
