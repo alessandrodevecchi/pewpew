@@ -36,7 +36,7 @@ The bottom row beautifies the image: a background with padding, rounded corners 
 
 Shortcuts, save folder, retention, preview position and what happens after a capture are in Settings, from the menu bar icon.
 
-Settings also has five themes: System, Quiver, Nock, Tracer and PewPew. Each changes the previews, pins, toasts, settings, the editor toolbars, the menu bar icon and menu, and the animation played when a capture is sent to Herdr. "Try It" plays the animation.
+Settings also has five themes: System, Nock, Quiver, Tracer and PewPew. Each changes the previews, pins, toasts, settings, the editor toolbars, the menu bar icon and menu, and the animation played when a capture is sent to Herdr. "Try It" plays the animation.
 
 <p align="center"><img src="docs/images/themes.jpg" alt="The five themes side by side" width="900"></p>
 
