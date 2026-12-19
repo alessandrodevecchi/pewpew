@@ -69,6 +69,37 @@ async function check() {
   }
 }
 
+// Sites allowed for embedded pages, each with a button that removes the access.
+async function allowed() {
+  const { origins = [] } = await chrome.permissions.getAll();
+  const box = $("allowed");
+  box.replaceChildren();
+  for (const pattern of origins) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const name = document.createElement("span");
+    name.textContent = pattern.replace(/\/\*$/, "");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", async () => {
+      await chrome.permissions.remove({ origins: [pattern] });
+      allowed();
+    });
+    row.append(name, remove);
+    box.append(row);
+  }
+  if (!origins.length) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = "<span><small>No sites allowed.</small></span>";
+    box.append(row);
+  }
+}
+chrome.permissions.onAdded?.addListener(allowed);
+chrome.permissions.onRemoved?.addListener(allowed);
+allowed();
+
 for (const [name, t] of Object.entries(PEWPEW_THEMES.themes)) {
   $("theme").append(new Option(t.label, name));
 }

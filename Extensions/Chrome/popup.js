@@ -9,18 +9,90 @@ const ICONS = {
 
 async function render() {
   const keys = await shortcuts();
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const active = await activeMode(tab);
   const list = document.getElementById("captures");
   const template = document.getElementById("item");
   for (const c of CAPTURES) {
     const item = template.content.cloneNode(true);
     const button = item.querySelector("button");
     item.querySelector("svg").innerHTML = ICONS[c.mode];
-    item.querySelector(".label").textContent = c.label;
+    // The capture already running: choosing it again stops it.
+    item.querySelector(".label").textContent = c.mode === active ? `Stop ${c.label.toLowerCase()}` : c.label;
     item.querySelector("kbd").textContent = keys[c.command];
     button.addEventListener("click", () => start(c.mode));
     list.append(item);
   }
   list.querySelector("button")?.focus();
+  embedded(tab);
+}
+
+// The capture running in the tab, or null. Pages without scripts (chrome://) have none.
+async function activeMode(tab) {
+  try {
+    const [first] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => window.__pewpewActive ?? null,
+    });
+    return first?.result ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Embedded pages of other sites (iframes, such as an artifact or a video), which the
+// extension can only enter once the user allows their site, one site at a time.
+async function embedded(tab) {
+  let found = [];
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      func: () =>
+        [...document.querySelectorAll("iframe, frame")]
+          .filter((f) => {
+            const r = f.getBoundingClientRect();
+            return r.width * r.height >= 10000 && !f.contentDocument;
+          })
+          .map((f) => {
+            try {
+              return new URL(f.src, location.href).origin;
+            } catch {
+              return null;
+            }
+          })
+          .filter((o) => o && /^https?:/.test(o)),
+    });
+    found = [...new Set(results.flatMap((r) => r.result ?? []))];
+  } catch {
+    return;
+  }
+  const missing = [];
+  for (const origin of found) {
+    if (!(await chrome.permissions.contains({ origins: [`${origin}/*`] }))) missing.push(origin);
+  }
+  if (!missing.length) return;
+  const list = document.getElementById("sites");
+  for (const origin of missing) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = `Let PewPew pick elements in pages from ${origin}`;
+    const host = document.createElement("span");
+    host.className = "host";
+    host.textContent = new URL(origin).host;
+    const allow = document.createElement("span");
+    allow.className = "allow";
+    allow.textContent = "Allow";
+    button.append(host, allow);
+    // Chrome asks the user to confirm. The access stays until removed in the options.
+    button.addEventListener("click", async () => {
+      if (await chrome.permissions.request({ origins: [`${origin}/*`] })) li.remove();
+      if (!list.children.length) document.getElementById("embedded").hidden = true;
+    });
+    li.append(button);
+    list.append(li);
+  }
+  document.getElementById("embedded").hidden = false;
 }
 
 async function start(mode) {

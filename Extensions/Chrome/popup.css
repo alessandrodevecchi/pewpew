@@ -58,3 +58,21 @@ kbd {
 #options {
   padding-left: 34px;
 }
+#embedded p {
+  margin: 4px 8px 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#sites button {
+  padding-left: 34px;
+}
+#sites .host {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#sites .allow {
+  color: var(--ink);
+  font-weight: 600;
+}

@@ -7,10 +7,15 @@
 // - "page": captures the whole page at once.
 // While a capture scrolls, a click stops it and keeps what is captured so far; Esc
 // cancels it.
+// Element mode also runs in the embedded pages the extension may open (iframes of
+// sites the user allowed): each frame highlights what is under the pointer in it, and
+// a frame asks its parent where it sits in the tab before a capture.
 (async () => {
   if (window.__pewpewPicker) return;
   window.__pewpewPicker = true;
   const mode = window.__pewpewMode || "element";
+  window.__pewpewActive = mode;
+  const isTop = window === window.top;
 
   const settings = await chrome.storage.sync.get({
     hideFloating: true,
@@ -144,6 +149,86 @@
 
   class Cancelled extends Error {}
 
+  // MARK: Frames
+
+  // Where this frame's viewport sits in the tab, in CSS pixels: x, y of its top left
+  // corner, clip (the part of the tab that shows it) and the tab's width. The top frame
+  // answers at once; an embedded frame asks its parent, which asks its own. Each parent
+  // first scrolls the frame into view, until restoreParents() puts the scroll back.
+  function frameOffset() {
+    if (isTop) {
+      return Promise.resolve({
+        x: 0,
+        y: 0,
+        clip: { x0: 0, y0: 0, x1: innerWidth, y1: innerHeight },
+        tabWidth: innerWidth,
+      });
+    }
+    return new Promise((ok, fail) => {
+      const id = Math.random().toString(36).slice(2);
+      const timer = setTimeout(() => {
+        removeEventListener("message", onReply);
+        fail(new Error("the embedded page's position in the tab is unknown"));
+      }, 1500);
+      function onReply(e) {
+        if (e.source !== window.parent || e.data?.pewpew !== "offset-reply" || e.data.id !== id) return;
+        clearTimeout(timer);
+        removeEventListener("message", onReply);
+        ok(e.data.offset);
+      }
+      addEventListener("message", onReply);
+      window.parent.postMessage({ pewpew: "offset", id }, "*");
+    });
+  }
+
+  function restoreParents() {
+    if (!isTop) window.parent.postMessage({ pewpew: "restore" }, "*");
+  }
+
+  // Answers the frames embedded in this one, for as long as the page lives: the
+  // pickers of the parents stop before a frame starts its capture.
+  if (!window.__pewpewRelay) {
+    window.__pewpewRelay = true;
+    let saved = null; // scroll position before a frame was scrolled into view
+    addEventListener("message", async (e) => {
+      const frame = [...document.querySelectorAll("iframe, frame")].find((f) => f.contentWindow === e.source);
+      if (!frame) return;
+      if (e.data?.pewpew === "restore") {
+        if (saved) scrollTo({ left: saved.x, top: saved.y, behavior: "instant" });
+        saved = null;
+        restoreParents();
+        return;
+      }
+      if (e.data?.pewpew !== "offset") return;
+      let r = frame.getBoundingClientRect();
+      if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) {
+        saved ??= { x: scrollX, y: scrollY };
+        frame.scrollIntoView({ block: r.height > innerHeight ? "start" : "nearest", inline: "nearest", behavior: "instant" });
+        r = frame.getBoundingClientRect();
+      }
+      const st = getComputedStyle(frame);
+      const left = r.left + frame.clientLeft + parseFloat(st.paddingLeft);
+      const top = r.top + frame.clientTop + parseFloat(st.paddingTop);
+      const width = frame.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight);
+      const height = frame.clientHeight - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom);
+      try {
+        const mine = await frameOffset();
+        const x = mine.x + left;
+        const y = mine.y + top;
+        const clip = {
+          x0: Math.max(mine.clip.x0, x),
+          y0: Math.max(mine.clip.y0, y),
+          x1: Math.min(mine.clip.x1, x + width),
+          y1: Math.min(mine.clip.y1, y + height),
+        };
+        const offset = { x, y, clip, tabWidth: mine.tabWidth };
+        e.source.postMessage({ pewpew: "offset-reply", id: e.data.id, offset }, "*");
+      } catch {
+        // The parent did not answer: the frame's own request times out.
+      }
+    });
+  }
+
   // Content at `offset` along one axis: the element's own scroll area moves first, as
   // far as it goes, then the page. Returns the page position of that content.
   function pagePoint(axis, offset) {
@@ -168,7 +253,13 @@
     a.x.length = Math.min(a.x.length, max);
     a.y.length = Math.min(a.y.length, max);
     const start = { x: scrollX, y: scrollY, ex: el?.scrollLeft, ey: el?.scrollTop };
-    const tiled = a.x.length > innerWidth || a.y.length > innerHeight || a.x.inner || a.y.inner;
+    // The part of this frame's viewport the tab shows: all of it in the top frame.
+    const at = await frameOffset();
+    const vx0 = Math.max(0, at.clip.x0 - at.x);
+    const vy0 = Math.max(0, at.clip.y0 - at.y);
+    const vx1 = Math.min(innerWidth, at.clip.x1 - at.x);
+    const vy1 = Math.min(innerHeight, at.clip.y1 - at.y);
+    const tiled = a.x.length > vx1 - vx0 || a.y.length > vy1 - vy0 || a.x.inner || a.y.inner;
     const hidden = [];
     let canvas, ctx, scale, out;
     let stopped = false;
@@ -185,6 +276,10 @@
     const pressed = ["pointerdown", "mousedown", "mouseup", "click"];
     for (const t of pressed) addEventListener(t, onPress, true);
     addEventListener("keydown", onKey, true);
+    // The toolbar menu or shortcut, used again, stops like a click.
+    window.__pewpewStop = () => {
+      stopped = true;
+    };
     let y = 0;
     try {
       if (el && settings.hideFloating) hideFloating(el, tiled, hidden);
@@ -194,14 +289,14 @@
           if (cancelled) throw new Cancelled();
           if (a.x.inner) el.scrollLeft = Math.min(a.x.origin + x, a.x.inner);
           if (a.y.inner) el.scrollTop = Math.min(a.y.origin + y, a.y.inner);
-          if (!a.pinned) scrollTo(pagePoint(a.x, x), pagePoint(a.y, y));
+          if (!a.pinned) scrollTo(pagePoint(a.x, x) - vx0, pagePoint(a.y, y) - vy0);
           await frames();
           // Where the tile is now on screen and how much of it is visible.
           const atX = pagePoint(a.x, x) - scrollX;
           const atY = pagePoint(a.y, y) - scrollY;
-          const w = Math.min(a.x.length - x, visibleIn(a.x, x), innerWidth - atX);
-          const h = Math.min(a.y.length - y, visibleIn(a.y, y), innerHeight - atY);
-          if (w <= 0 || h <= 0 || atX < 0 || atY < 0) {
+          const w = Math.min(a.x.length - x, visibleIn(a.x, x), vx1 - atX);
+          const h = Math.min(a.y.length - y, visibleIn(a.y, y), vy1 - atY);
+          if (w <= 0 || h <= 0 || atX < vx0 - 0.5 || atY < vy0 - 0.5) {
             throw new Error("the capture could not be scrolled into view");
           }
           const progress = Math.round((100 * y) / a.y.length);
@@ -209,7 +304,7 @@
           if (cancelled) throw new Cancelled();
           const shot = await loadImage(data);
           if (!canvas) {
-            scale = shot.width / innerWidth; // screen pixels per CSS pixel, zoom included
+            scale = shot.width / at.tabWidth; // screen pixels per CSS pixel, zoom included
             out = fitCanvas(a.x.length * scale, a.y.length * scale);
             canvas = document.createElement("canvas");
             canvas.width = Math.round(a.x.length * scale * out);
@@ -218,7 +313,7 @@
           }
           const s = scale;
           const o = scale * out;
-          ctx.drawImage(shot, atX * s, atY * s, w * s, h * s, x * o, y * o, w * o, h * o);
+          ctx.drawImage(shot, (at.x + atX) * s, (at.y + atY) * s, w * s, h * s, x * o, y * o, w * o, h * o);
           x += w;
           rowHeight = h;
         }
@@ -247,6 +342,7 @@
       chrome.runtime.sendMessage({ type: "pewpew-cancel" });
       return;
     } finally {
+      restoreParents();
       for (const t of pressed) removeEventListener(t, onPress, true);
       removeEventListener("keydown", onKey, true);
       for (const [node, value, priority] of hidden) {
@@ -341,7 +437,11 @@
 
   const done = () => {
     window.__pewpewPicker = false;
+    window.__pewpewActive = null;
+    window.__pewpewStop = null;
   };
+  // Stops the pickers in every frame of the tab, this one included.
+  const stopAll = () => chrome.runtime.sendMessage({ type: "pewpew-stop-all" });
   const report = (e) => {
     chrome.runtime.sendMessage({ type: "pewpew-error", message: String(e?.message ?? e) });
   };
@@ -357,7 +457,8 @@
       `outline:2px solid ${accent};outline-offset:-1px;background:${look.fill};` +
       "transition:all 60ms ease-out;";
     label.style.cssText = fixed + chip;
-    document.documentElement.append(box, label, hint);
+    // One hint for the tab, from the top frame.
+    document.documentElement.append(box, label, ...(isTop ? [hint] : []));
 
     let hovered = null; // element under the pointer
     let current = null; // element that will be captured
@@ -384,12 +485,41 @@
         width: `${r.width}px`,
         height: `${r.height}px`,
       });
-      label.textContent = describe(current);
+      // An embedded page of another site, which the picker cannot enter yet.
+      const sealed = /^i?frame$/i.test(current.tagName) && !current.contentDocument;
+      label.textContent = describe(current) + (sealed ? "  ·  to pick inside, allow its site in the PewPew menu" : "");
       const top = r.top > 22 ? r.top - 20 : Math.min(r.bottom + 4, innerHeight - 20);
       Object.assign(label.style, { left: `${Math.max(r.left, 4)}px`, top: `${Math.max(top, 2)}px` });
     }
 
+    // The pointer is in an embedded frame: its picker highlights, this one hides.
+    function hide() {
+      hovered = current = null;
+      children.length = 0;
+      box.style.width = box.style.height = "0px";
+      label.textContent = "";
+      label.style.left = "-9999px";
+    }
+    // The embedded frame the pointer is in, which gets the keys: they reach the page
+    // that has the focus, usually the top one.
+    let inside = null;
+    function onInside(e) {
+      if (e.data?.pewpew === "key" && e.source === window.parent) {
+        handleKey(e.data.key);
+        return;
+      }
+      if (e.data?.pewpew !== "inside" || ![...childWindows()].includes(e.source)) return;
+      hide();
+      inside = e.source;
+      if (!isTop) window.parent.postMessage({ pewpew: "inside" }, "*");
+    }
+    function* childWindows() {
+      for (let i = 0; i < window.frames.length; i++) yield window.frames[i];
+    }
+
     function onMove(e) {
+      if (!isTop && !hovered) window.parent.postMessage({ pewpew: "inside" }, "*");
+      inside = null;
       const el = document.elementFromPoint(e.clientX, e.clientY);
       if (!el || el === hovered) return;
       hovered = el;
@@ -404,33 +534,46 @@
       removeEventListener("keydown", onKey, true);
       removeEventListener("click", onClick, true);
       removeEventListener("scroll", draw, true);
+      removeEventListener("message", onInside);
+      document.documentElement.removeEventListener("mouseleave", hide);
       box.remove();
       label.remove();
       hint.remove();
     }
+    window.__pewpewStop = () => {
+      stop();
+      done();
+    };
 
     function onKey(e) {
-      if (e.key === "Escape") {
-        stop();
-        done();
+      if (handleKey(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+
+    // Returns whether the key belongs to the picker.
+    function handleKey(key) {
+      if (!["Escape", "ArrowUp", "ArrowDown", "Enter"].includes(key)) return false;
+      if (key === "Escape") {
+        stopAll();
+      } else if (!current && inside) {
+        inside.postMessage({ pewpew: "key", key }, "*");
       } else if (
-        e.key === "ArrowUp" &&
+        key === "ArrowUp" &&
         current?.parentElement &&
         current !== document.documentElement
       ) {
         children.push(current);
         current = current.parentElement;
         draw();
-      } else if (e.key === "ArrowDown" && children.length) {
+      } else if (key === "ArrowDown" && children.length) {
         current = children.pop();
         draw();
-      } else if (e.key === "Enter" && current) {
+      } else if (key === "Enter" && current) {
         capture();
-      } else {
-        return;
       }
-      e.preventDefault();
-      e.stopPropagation();
+      return true;
     }
 
     function onClick(e) {
@@ -439,10 +582,15 @@
       capture();
     }
 
-    function capture() {
+    async function capture() {
       const el = current;
       stop();
       if (!el) return done();
+      window.__pewpewStop = null;
+      // The other frames remove their highlight before the screenshots.
+      await stopAll().catch(() => {});
+      window.__pewpewPicker = true;
+      window.__pewpewActive = mode;
       stitch(axes(el), el).catch(report).finally(done);
     }
 
@@ -451,6 +599,8 @@
     addEventListener("keydown", onKey, true);
     addEventListener("click", onClick, true);
     addEventListener("scroll", draw, true);
+    addEventListener("message", onInside);
+    if (!isTop) document.documentElement.addEventListener("mouseleave", hide);
   }
 
   // MARK: Area mode
@@ -636,6 +786,10 @@
       removeEventListener("keydown", onKey, true);
       for (const node of ours) node.remove();
     }
+    window.__pewpewStop = () => {
+      stop();
+      done();
+    };
     // Pointer events: the page's mouse events are swallowed, and cancelling pointerdown
     // also suppresses the mouse events that follow it.
     addEventListener("pointerdown", onDown, true);

@@ -25,12 +25,16 @@ Click the PewPew button in the toolbar to open its menu, or use a shortcut:
 
 The menu itself has no shortcut by default; set one in `chrome://extensions/shortcuts`.
 
+Choosing the capture that is running again, from the menu or with its shortcut, stops it. Choosing another one replaces it.
+
 ### Element
 
 
 - move the pointer to highlight the element under it;
 - `↑` selects the parent element, `↓` goes back to the child;
 - click or `↩` captures it, `Esc` cancels.
+
+Embedded pages from another site, such as a Claude artifact or a video player, are picked as a whole. To pick inside them, allow their site in the menu: it lists the embedded sites of the page with an "Allow" button, and Chrome asks to confirm. The access covers that site only and stays until removed in the options.
 
 ### Area
 
@@ -67,6 +71,6 @@ Right-click the toolbar button and choose Options, or open the extension's detai
 - the maximum length of a capture, in height and width;
 - what happens after the capture: PewPew's own after-capture settings, or the editor.
 
-It also shows the shortcuts, with a link to change them, and checks the connection to PewPew.
+It also shows the shortcuts, with a link to change them, the sites allowed for embedded pages, each with a button to remove it, and checks the connection to PewPew.
 
 A red `!` on the toolbar button means the capture failed; hover it to read why.

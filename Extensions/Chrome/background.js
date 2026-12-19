@@ -7,28 +7,53 @@ const HOST = "dev.pewpew.app";
 const MODES = ["element", "page", "visible", "area"];
 
 // mode: "element", "page" or "area" run picker.js in the page; "visible" takes one
-// screenshot of what is on screen.
+// screenshot of what is on screen. Element mode also runs in the embedded pages of
+// sites the user allowed. Starting the capture that is already running stops it;
+// starting another one replaces it.
 async function run(mode, tab) {
   if (!tab?.id || !MODES.includes(mode)) return;
   try {
+    const active = await activeMode(tab.id);
+    if (active) {
+      await stopAll(tab.id);
+      if (active === mode) return;
+    }
     if (mode === "visible") {
       const { afterCapture } = await chrome.storage.sync.get({ afterCapture: "app" });
       const png = (await shot(tab)).split(",")[1];
       await send(tab, png, afterCapture);
       return;
     }
+    const target = { tabId: tab.id, allFrames: mode === "element" };
     await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target,
       func: (m) => {
         window.__pewpewMode = m;
       },
       args: [mode],
     });
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["themes.js", "picker.js"] });
+    await chrome.scripting.executeScript({ target, files: ["themes.js", "picker.js"] });
   } catch (e) {
     // chrome:// pages and the Web Store do not allow scripts or screenshots.
     flag(tab.id, `Cannot capture this page: ${e.message}`);
   }
+}
+
+// The capture running in the tab's page, or null.
+async function activeMode(tabId) {
+  const [first] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => window.__pewpewActive ?? null,
+  });
+  return first?.result ?? null;
+}
+
+// Stops the pickers in every frame the extension can reach. A capture that is
+// scrolling keeps what it has so far.
+async function stopAll(tabId) {
+  await chrome.scripting
+    .executeScript({ target: { tabId, allFrames: true }, func: () => window.__pewpewStop?.() })
+    .catch(() => {});
 }
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
@@ -54,6 +79,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       reply(null);
     });
     return true; // reply is async
+  }
+  if (msg?.type === "pewpew-stop-all") {
+    stopAll(sender.tab.id).then(() => reply(true));
+    return true;
   }
   if (msg?.type === "pewpew-send") send(sender.tab, msg.png, msg.action);
   if (msg?.type === "pewpew-error") flag(sender.tab.id, msg.message);
