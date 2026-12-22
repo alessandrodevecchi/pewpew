@@ -14,6 +14,11 @@ import PackageDescription
 // Release builds optimize for size: the send animations run at the same frame rate as
 // with -O and the binary is about 15% smaller.
 let releaseSettings: [SwiftSetting] = [.unsafeFlags(["-Osize"], .when(configuration: .release))]
+// The app exports no symbols: nothing loads it as a library. Without an export table,
+// strip can also drop the symbol table, about 60 KB in all.
+let releaseLinker: [LinkerSetting] = [
+    .unsafeFlags(["-Xlinker", "-no_exported_symbols"], .when(configuration: .release))
+]
 
 let package = Package(
     name: "PewPew",
@@ -25,7 +30,8 @@ let package = Package(
         .executableTarget(
             name: "PewPew",
             dependencies: ["PewPewCore"],
-            swiftSettings: releaseSettings
+            swiftSettings: releaseSettings,
+            linkerSettings: releaseLinker
         ),
         .testTarget(
             name: "PewPewCoreTests",
