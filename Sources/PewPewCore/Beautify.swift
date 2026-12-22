@@ -160,6 +160,11 @@ public enum ImageComposer {
     /// Padding from the beautify options, grown where annotations reach past it when
     /// `autoExpand` is on.
     public static func insets(base: CGImage, crop: CGRect, annotations: [Annotation], beautify o: BeautifyOptions) -> EdgeInsets {
+        insets(board: crop, annotations: annotations, beautify: o)
+    }
+
+    /// Padding around a board, grown where annotations reach past it when `autoExpand` is on.
+    public static func insets(board crop: CGRect, annotations: [Annotation], beautify o: BeautifyOptions) -> EdgeInsets {
         let pad = o.background.hasPadding ? (min(crop.width, crop.height) * o.padding).rounded() : 0
         var insets = EdgeInsets(left: pad, bottom: pad, right: pad, top: pad)
         guard o.autoExpand, !annotations.isEmpty else { return insets }
@@ -207,17 +212,7 @@ public enum ImageComposer {
         let outH = Int(size.height + insets.bottom + insets.top)
         guard let ctx = makeContext(width: outW, height: outH) else { return nil }
         let all = CGRect(x: 0, y: 0, width: outW, height: outH)
-
-        switch o.background {
-        case .custom:
-            if let backgroundImage { ctx.draw(backgroundImage, in: aspectFill(backgroundImage, in: all)) }
-        default:
-            if let (c1, c2) = o.background.colors {
-                let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                          colors: [c1.cgColor, c2.cgColor] as CFArray, locations: [0, 1])!
-                ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: all.height), end: CGPoint(x: all.width, y: 0), options: [])
-            }
-        }
+        drawBackground(o, backgroundImage, in: ctx, rect: all)
 
         let rect = CGRect(x: insets.left, y: insets.bottom, width: size.width, height: size.height)
         if let framed {
@@ -260,6 +255,25 @@ public enum ImageComposer {
         ctx.restoreGState()
         guard let image = ctx.makeImage() else { return nil }
         return Composition(image: image, offset: offset)
+    }
+
+    static func drawBackground(_ o: BeautifyOptions, _ backgroundImage: CGImage?, in ctx: CGContext, rect all: CGRect) {
+        switch o.background {
+        case .custom:
+            if let backgroundImage { ctx.draw(backgroundImage, in: aspectFill(backgroundImage, in: all)) }
+        default:
+            if let (c1, c2) = o.background.colors {
+                let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                          colors: [c1.cgColor, c2.cgColor] as CFArray, locations: [0, 1])!
+                ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: all.height), end: CGPoint(x: all.width, y: 0), options: [])
+            }
+        }
+    }
+
+    /// Shadow under a capture, sized from the padding around it.
+    static func setShadow(in ctx: CGContext, insets: EdgeInsets) {
+        let pad = max(min(insets.left, insets.bottom, insets.right, insets.top), 8)
+        ctx.setShadow(offset: CGSize(width: 0, height: -pad * 0.15), blur: pad * 0.45, color: RGBA(0, 0, 0, 0.35).cgColor)
     }
 
     /// A Gaussian blur that keeps the image's size; the edges do not fade.

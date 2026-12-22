@@ -1,5 +1,6 @@
 import AppKit
 import PewPewCore
+import UniformTypeIdentifiers
 
 enum EditorTool: Int, CaseIterable {
     case select, crop, arrow, line, rectangle, ellipse, text, highlight, pixelate, counter
@@ -52,8 +53,13 @@ enum EditorTool: Int, CaseIterable {
 
 /// Everything undo restores.
 struct EditorState: Equatable {
-    var crop: CGRect
+    /// The board's images, bottom to top. The capture the editor opened is the first.
+    var images: [ImageLayer]
     var annotations: [Annotation]
+}
+
+enum ImageOrder: Int {
+    case forward, backward, front, back
 }
 
 /// Style for new annotations, and for the selected one when it changes.
@@ -93,14 +99,30 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var undoStack: [EditorState] = []
     private var redoStack: [EditorState] = []
     private(set) var selection: UUID? {
-        didSet { if oldValue != selection { onSelectionChanged?(selected) } }
+        didSet {
+            if selection != nil { imageSelection = nil }
+            if oldValue != selection { onSelectionChanged?(selected) }
+        }
     }
+    /// The selected image; only selectable when the board holds more than one.
+    private(set) var imageSelection: UUID? {
+        didSet {
+            if imageSelection != nil { selection = nil }
+            if oldValue != imageSelection { onSelectionChanged?(selected) }
+        }
+    }
+    /// The image the crop tool works on.
+    private var activeImageID: UUID?
+    /// While an image moves, the view keeps its scale and the board origin stays put on screen.
+    private var pinned: (scale: CGFloat, origin: CGPoint)?
+    private var dropTargeted = false { didSet { needsDisplay = true } }
 
     private enum Drag {
         case draw(start: CGPoint, current: CGPoint)
         case move(id: UUID, last: CGPoint)
         case handle(id: UUID, index: Int)
-        case crop(handle: Int, start: CGPoint, original: CGRect)
+        case crop(id: UUID, handle: Int, start: CGPoint, original: CGRect)
+        case moveImage(id: UUID, start: CGPoint, original: CGPoint)
     }
     private var drag: Drag?
     private var dragSnapshot: EditorState?
@@ -112,7 +134,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private var editingID: UUID?
 
     private struct LayerKey: Equatable {
-        var crop: CGRect
+        var images: [ImageLayer]
         var insets: EdgeInsets
         var beautify: BeautifyOptions
         var cropMode: Bool
@@ -129,8 +151,9 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     init(base: CGImage, pixelScale: CGFloat) {
         self.base = base
         self.pixelScale = pixelScale
-        self.state = EditorState(crop: ImageComposer.fullRect(base), annotations: [])
+        self.state = EditorState(images: [ImageLayer(image: base)], annotations: [])
         super.init(frame: .zero)
+        registerForDraggedTypes([.fileURL, .png, .tiff])
         wantsLayer = true
         layer?.cornerRadius = 8
         layer?.cornerCurve = .continuous
@@ -153,6 +176,19 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     var textSize: CGFloat { [18, 26, 38][style.level] * pixelScale }
 
     var selected: Annotation? { state.annotations.first { $0.id == selection } }
+    var selectedImage: ImageLayer? { state.images.first { $0.id == imageSelection } }
+
+    /// Shorter side of the first image, which sizes the rounded corners of every image.
+    var cornerReference: CGFloat {
+        guard let f = state.images.first?.frame else { return 0 }
+        return min(f.width, f.height)
+    }
+
+    private var cropLayer: ImageLayer? {
+        state.images.first { $0.id == activeImageID } ?? state.images.first
+    }
+
+    private func imageIndex(_ id: UUID) -> Int? { state.images.firstIndex { $0.id == id } }
 
     // MARK: Layout
 
@@ -168,22 +204,31 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private func currentLayout() -> Layout? {
         if let frozenLayout { return frozenLayout }
         let cropMode = tool == .crop
-        let crop = cropMode ? ImageComposer.fullRect(base) : state.crop
+        var layers = state.images
+        // The image being cropped shows whole.
+        if cropMode, let target = cropLayer, let i = layers.firstIndex(where: { $0.id == target.id }) {
+            layers[i].crop = ImageComposer.fullRect(layers[i].image)
+        }
         let options = cropMode ? BeautifyOptions.plain : beautify
         let insets = cropMode ? EdgeInsets.zero
-            : ImageComposer.insets(base: base, crop: crop, annotations: liveAnnotations, beautify: options)
-        let key = LayerKey(crop: crop, insets: insets, beautify: options, cropMode: cropMode,
+            : ImageComposer.insets(board: ImageComposer.board(layers), annotations: liveAnnotations, beautify: options)
+        let key = LayerKey(images: layers, insets: insets, beautify: options, cropMode: cropMode,
                            backgroundID: backgroundImage.map { ObjectIdentifier($0) })
         let layer: Composition
         if let cache = layerCache, cache.key == key {
             layer = cache.layer
         } else {
-            guard let made = ImageComposer.layer(base: base, crop: crop, insets: insets, beautify: options,
+            guard let made = ImageComposer.layer(layers: layers, insets: insets, beautify: options,
                                                  backgroundImage: backgroundImage) else { return nil }
             layerCache = (key, made)
             layer = made
         }
         let w = CGFloat(layer.image.width), h = CGFloat(layer.image.height)
+        if let pinned {
+            let rect = CGRect(x: pinned.origin.x - layer.offset.x * pinned.scale, y: pinned.origin.y - layer.offset.y * pinned.scale,
+                              width: w * pinned.scale, height: h * pinned.scale)
+            return Layout(layer: layer, rect: rect, scale: pinned.scale)
+        }
         let inset = bounds.insetBy(dx: 12, dy: 12)
         let scale = min(inset.width / w, inset.height / h)
         let size = CGSize(width: w * scale, height: h * scale)
@@ -222,6 +267,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         redoStack.append(state)
         state = previous
         if selected == nil { selection = nil }
+        if selectedImage == nil { imageSelection = nil }
         needsDisplay = true
     }
 
@@ -231,10 +277,16 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         undoStack.append(state)
         state = next
         if selected == nil { selection = nil }
+        if selectedImage == nil { imageSelection = nil }
         needsDisplay = true
     }
 
     func deleteSelection() {
+        if let id = imageSelection, state.images.count > 1 {
+            mutate { $0.images.removeAll { $0.id == id } }
+            imageSelection = nil
+            return
+        }
         guard let id = selection else { return }
         mutate { $0.annotations.removeAll { $0.id == id } }
         selection = nil
@@ -273,7 +325,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     func export() -> Composition? {
         commitText()
-        return ImageComposer.compose(base: base, crop: state.crop, annotations: state.annotations,
+        return ImageComposer.compose(layers: state.images, annotations: state.annotations,
                                      beautify: beautify, backgroundImage: backgroundImage)
     }
 
@@ -281,7 +333,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, let l = currentLayout() else { return }
-        if beautify.background == .transparent || (tool != .crop && !beautify.background.hasPadding && beautify.autoExpand) {
+        if beautify.background == .transparent || state.images.count > 1
+            || (tool != .crop && !beautify.background.hasPadding && beautify.autoExpand) {
             Self.checkerColor.setFill()
             l.rect.fill()
         }
@@ -304,6 +357,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             drawCropOverlay(l)
         } else if let a = selected, a.id != editingID {
             drawSelection(a, l)
+        } else if let image = selectedImage {
+            drawFrame(viewRect(image.frame, l).insetBy(dx: -3, dy: -3))
+        }
+        if dropTargeted {
+            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 7, yRadius: 7)
+            ring.lineWidth = 3
+            NSColor.controlAccentColor.setStroke()
+            ring.stroke()
         }
     }
 
@@ -339,7 +400,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func drawSelection(_ a: Annotation, _ l: Layout) {
-        let frame = viewRect(a.bounds, l).insetBy(dx: -4, dy: -4)
+        drawFrame(viewRect(a.bounds, l).insetBy(dx: -4, dy: -4))
+        for h in a.handles { drawHandle(at: viewPoint(h, l)) }
+    }
+
+    private func drawFrame(_ frame: CGRect) {
         let white = NSBezierPath(rect: frame)
         white.lineWidth = 2
         NSColor.white.withAlphaComponent(0.9).setStroke()
@@ -349,7 +414,6 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         path.setLineDash([4, 3], count: 2, phase: 0)
         NSColor.controlAccentColor.setStroke()
         path.stroke()
-        for h in a.handles { drawHandle(at: viewPoint(h, l)) }
     }
 
     private func drawHandle(at p: CGPoint) {
@@ -369,7 +433,8 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func drawCropOverlay(_ l: Layout) {
-        let crop = viewRect(state.crop, l)
+        guard let target = cropLayer else { return }
+        let crop = viewRect(target.frame, l)
         let dim = NSBezierPath(rect: l.rect)
         dim.append(NSBezierPath(rect: crop).reversed)
         NSColor.black.withAlphaComponent(0.55).setFill()
@@ -383,7 +448,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             thirds.move(to: CGPoint(x: crop.minX, y: y)); thirds.line(to: CGPoint(x: crop.maxX, y: y))
         }
         strokeOutlined(thirds, width: 0.5, color: NSColor.white.withAlphaComponent(0.7))
-        for p in cropHandles(state.crop) { drawHandle(at: viewPoint(p, l)) }
+        for p in cropHandles(target.frame) { drawHandle(at: viewPoint(p, l)) }
     }
 
     /// Corners then edge midpoints: 0 bl, 1 br, 2 tr, 3 tl, 4 bottom, 5 right, 6 top, 7 left.
@@ -434,11 +499,17 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         dragSnapshot = state
 
         if tool == .crop {
-            let handles = cropHandles(state.crop)
+            guard let target = cropLayer else { return }
+            let frame = target.frame
+            let handles = cropHandles(frame)
             if let i = handles.indices.first(where: { hypot(viewPoint(handles[$0], l).x - v.x, viewPoint(handles[$0], l).y - v.y) <= 10 }) {
-                drag = .crop(handle: i, start: d, original: state.crop)
-            } else if state.crop.contains(d) {
-                drag = .crop(handle: -1, start: d, original: state.crop)
+                drag = .crop(id: target.id, handle: i, start: d, original: frame)
+            } else if frame.contains(d) {
+                drag = .crop(id: target.id, handle: -1, start: d, original: frame)
+            } else if let other = state.images.last(where: { $0.id != target.id && $0.frame.contains(d) }) {
+                // Another image: crop that one.
+                activeImageID = other.id
+                needsDisplay = true
             }
             return
         }
@@ -463,6 +534,16 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             needsDisplay = true
             return
         }
+
+        if tool == .select, state.images.count > 1, let image = state.images.last(where: { $0.frame.contains(d) }) {
+            imageSelection = image.id
+            activeImageID = image.id
+            drag = .moveImage(id: image.id, start: d, original: image.origin)
+            pinned = (l.scale, viewPoint(.zero, l))
+            needsDisplay = true
+            return
+        }
+        imageSelection = nil
 
         switch tool {
         case .select:
@@ -498,8 +579,17 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             self.drag = .move(id: id, last: d)
         case let .handle(id, index):
             update(id) { $0.movingHandle(index, to: d) }
-        case let .crop(handle, start, original):
-            state.crop = cropped(original, handle: handle, delta: CGVector(dx: d.x - start.x, dy: d.y - start.y))
+        case let .crop(id, handle, start, original):
+            guard let i = imageIndex(id) else { break }
+            let full = state.images[i].fullFrame
+            state.images[i].setCrop(board: cropped(original, handle: handle, delta: CGVector(dx: d.x - start.x, dy: d.y - start.y), within: full))
+        case let .moveImage(id, start, original):
+            var dx = d.x - start.x, dy = d.y - start.y
+            // Shift keeps the move on one axis.
+            if event.modifierFlags.contains(.shift) { if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 } }
+            if let i = imageIndex(id) {
+                state.images[i].origin = CGPoint(x: (original.x + dx).rounded(), y: (original.y + dy).rounded())
+            }
         }
         needsDisplay = true
     }
@@ -508,6 +598,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         defer {
             drag = nil
             frozenLayout = nil
+            pinned = nil
             needsDisplay = true
         }
         if case .draw? = drag, let a = pendingAnnotation() {
@@ -538,22 +629,21 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         state.annotations[i] = change(state.annotations[i])
     }
 
-    private func cropped(_ r: CGRect, handle: Int, delta: CGVector) -> CGRect {
-        let full = ImageComposer.fullRect(base)
+    private func cropped(_ r: CGRect, handle: Int, delta: CGVector, within full: CGRect) -> CGRect {
         let minSide: CGFloat = 16
         if handle < 0 {
             var moved = r.offsetBy(dx: delta.dx, dy: delta.dy)
-            moved.origin.x = min(max(moved.minX, 0), full.width - r.width)
-            moved.origin.y = min(max(moved.minY, 0), full.height - r.height)
+            moved.origin.x = min(max(moved.minX, full.minX), full.maxX - r.width)
+            moved.origin.y = min(max(moved.minY, full.minY), full.maxY - r.height)
             return moved.integral
         }
         var minX = r.minX, minY = r.minY, maxX = r.maxX, maxY = r.maxY
         let left = [0, 3, 7].contains(handle), right = [1, 2, 5].contains(handle)
         let bottom = [0, 1, 4].contains(handle), top = [2, 3, 6].contains(handle)
-        if left { minX = min(max(0, r.minX + delta.dx), maxX - minSide) }
-        if right { maxX = max(min(full.width, r.maxX + delta.dx), minX + minSide) }
-        if bottom { minY = min(max(0, r.minY + delta.dy), maxY - minSide) }
-        if top { maxY = max(min(full.height, r.maxY + delta.dy), minY + minSide) }
+        if left { minX = min(max(full.minX, r.minX + delta.dx), maxX - minSide) }
+        if right { maxX = max(min(full.maxX, r.maxX + delta.dx), minX + minSide) }
+        if bottom { minY = min(max(full.minY, r.minY + delta.dy), maxY - minSide) }
+        if top { maxY = max(min(full.maxY, r.maxY + delta.dy), minY + minSide) }
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).integral
     }
 
@@ -573,17 +663,26 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             if tool == .crop { onToolKey?(.select) } else if mods == .command { onDone?() }
             return
         case 123, 124, 125, 126: // arrows nudge the selection
-            guard let id = selection else { break }
+            guard selection != nil || imageSelection != nil else { break }
             let step: CGFloat = mods.contains(.shift) ? 10 : 1
             let v: CGVector = [123: CGVector(dx: -step, dy: 0), 124: CGVector(dx: step, dy: 0),
                                125: CGVector(dx: 0, dy: -step), 126: CGVector(dx: 0, dy: step)][event.keyCode]!
+            let id = selection, imageID = imageSelection
             mutate { s in
                 if let i = s.annotations.firstIndex(where: { $0.id == id }) { s.annotations[i] = s.annotations[i].moved(by: v) }
+                if let i = s.images.firstIndex(where: { $0.id == imageID }) {
+                    s.images[i].origin = CGPoint(x: s.images[i].origin.x + v.dx, y: s.images[i].origin.y + v.dy)
+                }
             }
+            return
+        case 30, 33 where imageSelection != nil && (mods == .command || mods == [.command, .option]): // ] and [
+            let up = event.keyCode == 30
+            reorderImage(mods == .command ? (up ? .forward : .backward) : (up ? .front : .back))
             return
         default: break
         }
         if mods == .command, ch == "z" { undo(); return }
+        if mods == .command, ch == "v" { paste(nil); return }
         if mods == [.command, .shift], ch == "z" { redo(); return }
         if mods.isEmpty, let tool = EditorTool.allCases.first(where: { $0.key == ch }) {
             onToolKey?(tool)
@@ -658,3 +757,147 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(self)
     }
 }
+
+// MARK: - Images on the board
+
+extension CanvasView {
+    /// An image to add and its pixels per point, so it keeps its size on screen.
+    typealias Incoming = (image: CGImage, pixelsPerPoint: CGFloat)
+
+    private static let imageURLOptions: [NSPasteboard.ReadingOptionKey: Any] = [
+        .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier],
+    ]
+
+    static func images(from urls: [URL]) -> [Incoming] {
+        urls.compactMap { url in ImageComposer.loadImage(url).map { ($0, ImageComposer.dpi(of: url) / 72) } }
+    }
+
+    /// Image files first, as PewPew and Finder put them; else image data.
+    static func images(from pb: NSPasteboard) -> [Incoming] {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: imageURLOptions) as? [URL], !urls.isEmpty {
+            return images(from: urls)
+        }
+        if let image = NSImage(pasteboard: pb), image.size.width > 0,
+           let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return [(cg, CGFloat(cg.width) / image.size.width)]
+        }
+        return []
+    }
+
+    static func canRead(_ pb: NSPasteboard) -> Bool {
+        pb.canReadObject(forClasses: [NSURL.self], options: imageURLOptions) || NSImage.canInit(with: pb)
+    }
+
+    /// Adds images centered on `point`, or under the board when there is none, then selects
+    /// the last one with the Select tool.
+    func addImages(_ list: [Incoming], at point: CGPoint? = nil) {
+        guard !list.isEmpty else { return }
+        commitText()
+        var board = ImageComposer.board(state.images)
+        var added: [ImageLayer] = []
+        for (i, item) in list.enumerated() {
+            let ratio = pixelScale / max(item.pixelsPerPoint, 0.1)
+            var layer = ImageLayer(image: item.image, scale: abs(ratio - 1) < 0.01 ? 1 : ratio)
+            let size = layer.frame.size
+            if let point {
+                let step = CGFloat(i) * 24 * pixelScale
+                layer.origin = CGPoint(x: (point.x - size.width / 2 + step).rounded(), y: (point.y - size.height / 2 - step).rounded())
+            } else {
+                layer.origin = CGPoint(x: board.minX, y: (board.minY - size.height).rounded())
+            }
+            board = board.union(layer.frame)
+            added.append(layer)
+        }
+        if tool != .select { onToolKey?(.select) }
+        mutate { $0.images += added }
+        imageSelection = added.last?.id
+        activeImageID = imageSelection
+        window?.makeFirstResponder(self)
+    }
+
+    func reorderImage(_ order: ImageOrder) {
+        guard let id = imageSelection else { return }
+        mutate { s in
+            guard let i = s.images.firstIndex(where: { $0.id == id }) else { return }
+            let item = s.images.remove(at: i)
+            let j: Int
+            switch order {
+            case .forward: j = min(i + 1, s.images.count)
+            case .backward: j = max(i - 1, 0)
+            case .front: j = s.images.count
+            case .back: j = 0
+            }
+            s.images.insert(item, at: j)
+        }
+    }
+
+    @objc func paste(_ sender: Any?) {
+        addImages(Self.images(from: .general))
+    }
+
+    @objc private func reorderFromMenu(_ sender: NSMenuItem) {
+        if let order = ImageOrder(rawValue: sender.tag) { reorderImage(order) }
+    }
+
+    @objc private func removeFromMenu(_ sender: NSMenuItem) { deleteSelection() }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard state.images.count > 1, tool != .crop, let l = currentLayout() else { return nil }
+        let d = docPoint(convert(event.locationInWindow, from: nil), l)
+        guard let image = state.images.last(where: { $0.frame.contains(d) }) else { return nil }
+        commitText()
+        imageSelection = image.id
+        activeImageID = image.id
+        needsDisplay = true
+        let menu = NSMenu()
+        let items: [(String, String, NSEvent.ModifierFlags, ImageOrder)] = [
+            ("Bring to Front", "]", [.command, .option], .front), ("Bring Forward", "]", .command, .forward),
+            ("Send Backward", "[", .command, .backward), ("Send to Back", "[", [.command, .option], .back),
+        ]
+        for (title, key, mods, order) in items {
+            let item = menu.addItem(withTitle: title, action: #selector(reorderFromMenu(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = mods
+            item.tag = order.rawValue
+            item.target = self
+        }
+        menu.addItem(.separator())
+        let remove = menu.addItem(withTitle: "Remove Image", action: #selector(removeFromMenu(_:)), keyEquivalent: "")
+        remove.target = self
+        return menu
+    }
+
+    // MARK: Drop
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropOperation(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropOperation(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropTargeted = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dropTargeted = false }
+
+    private func dropOperation(_ sender: NSDraggingInfo) -> NSDragOperation {
+        // The editor's own grip would drop the board onto itself.
+        if let grip = sender.draggingSource as? DragOutView, grip.window === window { return [] }
+        let ok = Self.canRead(sender.draggingPasteboard)
+        dropTargeted = ok
+        return ok ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        dropTargeted = false
+        let list = Self.images(from: sender.draggingPasteboard)
+        guard !list.isEmpty else { return false }
+        if tool != .select { onToolKey?(.select) }
+        guard let l = currentLayout() else { return false }
+        addImages(list, at: docPoint(convert(sender.draggingLocation, from: nil), l))
+        return true
+    }
+}
+
+#if DEBUG
+extension CanvasView {
+    /// Where a board point shows in the view, for scripted checks.
+    func debugViewPoint(board p: CGPoint) -> CGPoint? {
+        guard let l = currentLayout() else { return nil }
+        return viewPoint(p, l)
+    }
+}
+#endif

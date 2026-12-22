@@ -38,6 +38,37 @@ Implemented in the first build, ordered by expected use:
 
 Out of scope for now: scrolling capture, screen recording, cloud upload.
 
+## Combine captures
+
+The editor holds several images on one board, so two or more captures can be shared as one image.
+
+**Adding an image.** Three ways put an image on the board:
+
+- drag a file in: a preview, another editor's drag grip, or an image from Finder;
+- paste (`⌘V`) an image or an image file;
+- the "Add image" toolbar button, which opens a file picker.
+
+A dropped image lands under the pointer. A pasted or picked image goes under the board, left-aligned, touching its bottom edge. The new image is selected and the Select tool turns on. Images keep their size in points: a 1x image in a Retina capture is scaled up.
+
+**Arranging.** With the Select tool, an image is selected by clicking it, when the board holds more than one:
+
+- moved by dragging, or with the arrow keys (Shift moves 10 pixels);
+- Shift while dragging keeps the move on one axis;
+- removed with Delete;
+- stacked with "Bring Forward" (`⌘]`), "Send Backward" (`⌘[`), "Bring to Front" (`⌥⌘]`) and "Send to Back" (`⌥⌘[`), also in the right-click menu.
+
+Images may overlap. Annotations always sit above every image and stay where they are when an image moves.
+
+**Board.** The board is the smallest rectangle holding every image, and it follows them as they move. Annotations past its edge are clipped, unless "Grow canvas" is on. Space on the board not covered by an image is transparent; the background option fills it, as it fills the padding.
+
+**Crop.** Crop applies to one image: the selected one, or the first image when none is selected. In crop mode, clicking another image switches to it. Cropping does not move the visible pixels, so annotations stay aligned. There is no crop of the whole board.
+
+**Beautify.** Rounded corners and shadow apply to each image, with the same value for all. A pin frame wraps the whole board.
+
+**Undo.** Adding, moving, reordering, cropping and removing an image can be undone.
+
+**Later.** Resizing an image with handles; snapping to the edges of other images; guides for equal spacing. Each is kept only if it adds little to the app's size.
+
 ## Requirements
 
 - macOS 15 or later, Apple Silicon and Intel.

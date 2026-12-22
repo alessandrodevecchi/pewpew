@@ -359,7 +359,8 @@ final class PreviewContentView: NSView, NSDraggingSource {
     nonisolated func draggingSession(
         _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .generic] : []
+        // Inside the app, an editor takes the capture.
+        context == .outsideApplication ? [.copy, .generic] : .copy
     }
 
     nonisolated func draggingSession(

@@ -26,6 +26,19 @@ enum DebugSnapshot {
                 write(window, to: dir.appendingPathComponent("editor-min-\(name).png"))
             }
 
+            // A board of two images: the sample and, when given, a second file.
+            let second = args.count > i + 3 && !args[i + 3].hasPrefix("-") ? URL(fileURLWithPath: args[i + 3]) : sample
+            if let editor = EditorWindowController(fileURL: sample, store: scratch, onFinish: { _, _ in }, onClose: {}),
+               let window = editor.window {
+                window.setContentSize(NSSize(width: 1200, height: 760))
+                editor.debugAddImages([second])
+                write(window, to: dir.appendingPathComponent("editor-board-\(name).png"))
+                if let out = editor.debugExport() {
+                    try? ImageComposer.writePNG(out, to: dir.appendingPathComponent("board-export-\(name).png"))
+                }
+                if name == "light" { scriptBoard(editor, window: window, dir: dir) }
+            }
+
             if let image = PreviewPanel.thumbnail(of: sample) {
                 let panel = PreviewPanel(fileURL: sample, image: image)
                 panel.card.showHoverControlsForSnapshot()
@@ -38,6 +51,63 @@ enum DebugSnapshot {
         snapshotObjects(dir: dir, sample: sample)
         DebugSnapshotChrome.run(dir: dir, sample: sample, scratch: scratch)
         return true
+    }
+
+    /// Moves, restacks, crops and undoes on a two-image board with events sent to the canvas.
+    private static func scriptBoard(_ editor: EditorWindowController, window: NSWindow, dir: URL) {
+        let canvas = editor.debugCanvas
+        func describe(_ step: String) {
+            let images = canvas.state.images.map { "origin \($0.origin) crop \($0.crop)" }
+            print("board \(step): \(images.joined(separator: " | "))")
+        }
+        func send(_ type: NSEvent.EventType, _ p: CGPoint, _ mods: NSEvent.ModifierFlags = []) {
+            let w = canvas.convert(p, to: nil)
+            let e = NSEvent.mouseEvent(with: type, location: w, modifierFlags: mods, timestamp: 0, windowNumber: window.windowNumber,
+                                       context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            switch type {
+            case .leftMouseDown: canvas.mouseDown(with: e)
+            case .leftMouseDragged: canvas.mouseDragged(with: e)
+            default: canvas.mouseUp(with: e)
+            }
+        }
+        func drag(_ from: CGPoint, by d: CGVector, _ mods: NSEvent.ModifierFlags = []) {
+            send(.leftMouseDown, from)
+            for i in 1...5 { send(.leftMouseDragged, CGPoint(x: from.x + d.dx * CGFloat(i) / 5, y: from.y + d.dy * CGFloat(i) / 5), mods) }
+            send(.leftMouseUp, CGPoint(x: from.x + d.dx, y: from.y + d.dy), mods)
+        }
+        describe("start")
+        guard let second = canvas.state.images.last, let c = canvas.debugViewPoint(board: CGPoint(x: second.frame.midX, y: second.frame.midY))
+        else { return }
+        drag(c, by: CGVector(dx: 160, dy: 40))
+        describe("moved")
+        write(window, to: dir.appendingPathComponent("editor-board-moved.png"))
+        canvas.reorderImage(.back)
+        describe("sent back")
+        write(window, to: dir.appendingPathComponent("editor-board-back.png"))
+        canvas.tool = .crop
+        if let target = canvas.state.images.first(where: { $0.id == second.id }),
+           let left = canvas.debugViewPoint(board: CGPoint(x: target.frame.minX, y: target.frame.midY)) {
+            drag(left, by: CGVector(dx: 120, dy: 0))
+        }
+        describe("cropped")
+        write(window, to: dir.appendingPathComponent("editor-board-crop.png"))
+        canvas.tool = .select
+        write(window, to: dir.appendingPathComponent("editor-board-cropped.png"))
+        canvas.undo(); canvas.undo(); canvas.undo()
+        describe("undone x3")
+        canvas.redo()
+        describe("redo")
+
+        // Paste and drop read a private pasteboard here, never the user's.
+        let pb = NSPasteboard(name: .init("dev.pewpew.snapshot"))
+        let file = dir.appendingPathComponent("board-export-light.png")
+        pb.clearContents(); pb.writeObjects([file as NSURL])
+        print("board pasteboard file: readable \(CanvasView.canRead(pb)) images \(CanvasView.images(from: pb).map { "\($0.image.width)px@\($0.pixelsPerPoint)" })")
+        pb.clearContents(); pb.setData(try? Data(contentsOf: file), forType: .png)
+        print("board pasteboard png: readable \(CanvasView.canRead(pb)) images \(CanvasView.images(from: pb).map { "\($0.image.width)px@\($0.pixelsPerPoint)" })")
+        pb.clearContents(); pb.setString("hello", forType: .string)
+        print("board pasteboard text: readable \(CanvasView.canRead(pb))")
+        pb.releaseGlobally()
     }
 
     private static func write(_ window: NSWindow?, to url: URL) {

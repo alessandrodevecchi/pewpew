@@ -107,6 +107,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let delete = iconButton("trash", tip: "Delete the selected object (⌫)", action: #selector(deleteTapped))
         delete.isEnabled = false
         deleteButton = delete
+        let addImage = iconButton("photo.badge.plus", tip: "Add an image: pick a file, paste it (⌘V) or drag it in", action: #selector(addImageTapped))
 
         backgroundPopup.addItems(withTitles: BeautifyBackground.allCases.map(\.title))
         backgroundPopup.target = self
@@ -157,7 +158,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
         let fillLabel = ChromeLabel(labelWithString: "Fill")
         fillLabel.role = .caption
-        let tools = NSStackView(views: [toolControl, palette, fillLabel, fillPopup, widthPopup, undo, redo, delete])
+        let tools = NSStackView(views: [toolControl, palette, fillLabel, fillPopup, widthPopup, undo, redo, delete, addImage])
         tools.spacing = 8
         tools.setCustomSpacing(14, after: toolControl)
         tools.setCustomSpacing(14, after: palette)
@@ -340,7 +341,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func selectionChanged(_ a: Annotation?) {
-        deleteButton?.isEnabled = a != nil
+        deleteButton?.isEnabled = a != nil || canvas.selectedImage != nil
         guard let a else { return }
         canvas.style.color = a.color
         canvas.style.fill = a.fill
@@ -409,6 +410,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     @objc private func redoTapped() { canvas.redo() }
     @objc private func deleteTapped() { canvas.deleteSelection() }
 
+    @objc private func addImageTapped() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose images to add to the board"
+        guard panel.runModal() == .OK else { return }
+        canvas.addImages(CanvasView.images(from: panel.urls))
+    }
+
     @objc private func backgroundChanged() {
         let choice = BeautifyBackground.allCases[backgroundPopup.indexOfSelectedItem]
         if choice == .custom {
@@ -427,7 +437,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func beautifyChanged() {
         let background = BeautifyBackground.allCases[backgroundPopup.indexOfSelectedItem]
-        let shorter = CGFloat(min(canvas.state.crop.width, canvas.state.crop.height))
+        let shorter = canvas.cornerReference
         canvas.beautify = BeautifyOptions(
             background: background,
             padding: CGFloat(paddingSlider.doubleValue),
@@ -466,6 +476,18 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     @objc private func doneTapped() { if let url = exportURL() { finish(url, .done) } }
     @objc private func sendTapped() { if let url = exportURL() { finish(url, .send) } }
     @objc private func cancelTapped() { close() }
+
+    #if DEBUG
+    func debugAddImages(_ urls: [URL]) {
+        canvas.addImages(CanvasView.images(from: urls))
+        cornerSlider.doubleValue = 0.5
+        backgroundPopup.selectItem(at: BeautifyBackground.allCases.firstIndex(of: .ocean)!)
+        beautifyChanged()
+    }
+
+    func debugExport() -> CGImage? { canvas.export()?.image }
+    var debugCanvas: CanvasView { canvas }
+    #endif
 }
 
 /// Swatch of the custom color; a click opens the color panel. It stands in for `NSColorWell`,
@@ -617,8 +639,9 @@ final class DragOutView: NSView, NSDraggingSource {
         beginDraggingSession(with: [item], event: event, source: self)
     }
 
+    // Inside the app, another editor takes the image.
     nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .generic] : []
+        context == .outsideApplication ? [.copy, .generic] : .copy
     }
 
     nonisolated func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
