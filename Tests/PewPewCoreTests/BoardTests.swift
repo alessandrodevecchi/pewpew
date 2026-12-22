@@ -101,3 +101,51 @@ import Testing
         #expect(pixel(out.image, 18, 25) == blue)
     }
 }
+
+@Suite struct BoardSnapTests {
+    let a = CGRect(x: 0, y: 0, width: 100, height: 50)
+
+    @Test func edgesTouchWithinTheThreshold() {
+        let moving = CGRect(x: 104, y: 52, width: 40, height: 40)
+        let r = BoardSnap.snap(moving, others: [a], threshold: 6)
+        #expect(r.offset == CGVector(dx: -4, dy: -2)) // left edge to a's right, bottom to a's top
+        #expect(r.guides.contains(BoardGuide(from: CGPoint(x: 100, y: 0), to: CGPoint(x: 100, y: 90))))
+    }
+
+    @Test func farAwayStaysPut() {
+        let r = BoardSnap.snap(CGRect(x: 130, y: 70, width: 40, height: 40), others: [a], threshold: 6)
+        #expect(r.offset == .zero && r.guides.isEmpty)
+    }
+
+    @Test func gapsMatchTheGapAlreadyThere() {
+        let b = CGRect(x: 120, y: 0, width: 100, height: 50) // 20 after a
+        let moving = CGRect(x: 243, y: 0, width: 30, height: 50)
+        let r = BoardSnap.snap(moving, others: [a, b], threshold: 6)
+        #expect(r.offset.dx == -3)
+        // Both gaps marked.
+        #expect(r.guides.contains(BoardGuide(from: CGPoint(x: 100, y: 25), to: CGPoint(x: 120, y: 25))))
+        #expect(r.guides.contains(BoardGuide(from: CGPoint(x: 220, y: 25), to: CGPoint(x: 240, y: 25))))
+    }
+
+    @Test func centersBetweenTwoNeighbors() {
+        let b = CGRect(x: 200, y: 0, width: 100, height: 50)
+        let moving = CGRect(x: 122, y: 10, width: 60, height: 20) // centered would be 120
+        let r = BoardSnap.snap(moving, others: [a, b], threshold: 6)
+        #expect(r.offset.dx == -2)
+    }
+
+    @Test func aResizeMovesOnlyTheDraggedEdge() {
+        let moving = CGRect(x: 0, y: 60, width: 97, height: 30)
+        let r = BoardSnap.snap(moving, others: [a], threshold: 6, x: [1], y: [])
+        #expect(r.offset == CGVector(dx: 3, dy: 0)) // right edge to a's right
+    }
+
+    @Test func fitScalesFromTheWidth() {
+        let ctx = ImageComposer.makeContext(width: 20, height: 10)!
+        var layer = ImageLayer(image: ctx.makeImage()!)
+        layer.crop = CGRect(x: 4, y: 0, width: 10, height: 10)
+        layer.fit(CGRect(x: 100, y: 100, width: 30, height: 30))
+        #expect(layer.scale == 3)
+        #expect(layer.frame == CGRect(x: 100, y: 100, width: 30, height: 30))
+    }
+}

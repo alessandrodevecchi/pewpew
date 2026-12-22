@@ -133,7 +133,10 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         case handle(id: UUID, index: Int)
         case crop(id: UUID, handle: Int, start: CGPoint, original: CGRect)
         case moveImage(id: UUID, start: CGPoint, original: CGPoint)
+        case resizeImage(id: UUID, corner: Int, anchor: CGPoint, aspect: CGFloat)
     }
+    /// Guides of the image being moved or resized, in board pixels.
+    private var guides: [BoardGuide] = []
     private var drag: Drag?
     private var dragSnapshot: EditorState?
     /// Layout kept still while dragging, so a growing canvas does not move under the pointer.
@@ -370,6 +373,20 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             drawSelection(a, l)
         } else if let image = selectedImage {
             drawFrame(viewRect(image.frame, l).insetBy(dx: -3, dy: -3))
+            for p in cropHandles(image.frame).prefix(4) { drawHandle(at: viewPoint(p, l)) }
+        }
+        if !guides.isEmpty {
+            let path = NSBezierPath()
+            // A little past both ends, so a guide on an image's edge shows beyond its frame.
+            for g in guides {
+                let a = viewPoint(g.from, l), b = viewPoint(g.to, l)
+                let len = max(hypot(b.x - a.x, b.y - a.y), 1), ux = (b.x - a.x) / len * 10, uy = (b.y - a.y) / len * 10
+                path.move(to: CGPoint(x: a.x - ux, y: a.y - uy))
+                path.line(to: CGPoint(x: b.x + ux, y: b.y + uy))
+            }
+            path.lineWidth = 1.5
+            NSColor.systemPink.setStroke()
+            path.stroke()
         }
         if dropTargeted {
             let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 7, yRadius: 7)
@@ -527,6 +544,17 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
         commitText()
 
+        // Corners of the selected image resize it, keeping its proportions.
+        if tool == .select, let image = selectedImage {
+            let corners = cropHandles(image.frame).prefix(4)
+            if let i = corners.indices.first(where: { hypot(viewPoint(corners[$0], l).x - v.x, viewPoint(corners[$0], l).y - v.y) <= 8 }) {
+                let anchor = corners[(i + 2) % 4]
+                drag = .resizeImage(id: image.id, corner: i, anchor: anchor, aspect: image.frame.width / image.frame.height)
+                pinned = (l.scale, viewPoint(.zero, l))
+                return
+            }
+        }
+
         // Reshape or move the selection from any tool.
         if let (id, index) = hitHandle(v, l) {
             drag = .handle(id: id, index: index)
@@ -595,12 +623,38 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             let full = state.images[i].fullFrame
             state.images[i].setCrop(board: cropped(original, handle: handle, delta: CGVector(dx: d.x - start.x, dy: d.y - start.y), within: full))
         case let .moveImage(id, start, original):
+            guard let i = imageIndex(id) else { break }
             var dx = d.x - start.x, dy = d.y - start.y
+            var xs = BoardSnap.moving, ys = BoardSnap.moving
             // Shift keeps the move on one axis.
-            if event.modifierFlags.contains(.shift) { if abs(dx) > abs(dy) { dy = 0 } else { dx = 0 } }
-            if let i = imageIndex(id) {
-                state.images[i].origin = CGPoint(x: (original.x + dx).rounded(), y: (original.y + dy).rounded())
+            if event.modifierFlags.contains(.shift) {
+                if abs(dx) > abs(dy) { dy = 0; ys = [] } else { dx = 0; xs = [] }
             }
+            state.images[i].origin = CGPoint(x: (original.x + dx).rounded(), y: (original.y + dy).rounded())
+            let snap = snapped(i, l, event, x: xs, y: ys)
+            state.images[i].origin.x += snap.offset.dx
+            state.images[i].origin.y += snap.offset.dy
+            guides = snap.guides
+        case let .resizeImage(id, corner, anchor, aspect):
+            guard let i = imageIndex(id) else { break }
+            let right = corner == 1 || corner == 2, top = corner == 2 || corner == 3
+            func frame(width w: CGFloat) -> CGRect {
+                let h = w / aspect
+                return CGRect(x: right ? anchor.x : anchor.x - w, y: top ? anchor.y : anchor.y - h, width: w, height: h)
+            }
+            // The pointer projected on the image's diagonal, so either direction resizes.
+            var w = max((abs(d.x - anchor.x) * aspect + abs(d.y - anchor.y)) / (aspect * aspect + 1) * aspect, 16)
+            state.images[i].fit(frame(width: w))
+            // The dragged corner snaps on the axis that is closer; the other follows the proportions.
+            let snap = snapped(i, l, event, x: [right ? 1 : 0], y: [top ? 1 : 0])
+            let byX = snap.offset.dx != 0 && (snap.offset.dy == 0 || abs(snap.offset.dx) <= abs(snap.offset.dy))
+            if byX {
+                w += right ? snap.offset.dx : -snap.offset.dx
+            } else if snap.offset.dy != 0 {
+                w += (top ? snap.offset.dy : -snap.offset.dy) * aspect
+            }
+            state.images[i].fit(frame(width: max(w, 16)))
+            guides = snapped(i, l, event, x: [right ? 1 : 0], y: [top ? 1 : 0], threshold: 0.5).guides
         }
         needsDisplay = true
     }
@@ -610,6 +664,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
             drag = nil
             frozenLayout = nil
             pinned = nil
+            guides = []
             needsDisplay = true
         }
         if case .draw? = drag, let a = pendingAnnotation() {
@@ -633,6 +688,14 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         }
         let side = max(abs(dx), abs(dy))
         return CGPoint(x: s.x + (dx < 0 ? -side : side), y: s.y + (dy < 0 ? -side : side))
+    }
+
+    /// How far image `i` should move to snap to the other images; none while ⌘ is down.
+    private func snapped(_ i: Int, _ l: Layout, _ event: NSEvent, x: BoardSnap.Features, y: BoardSnap.Features,
+                         threshold: CGFloat? = nil) -> BoardSnap.Result {
+        if event.modifierFlags.contains(.command) { return BoardSnap.Result(offset: .zero, guides: []) }
+        let others = state.images.indices.filter { $0 != i }.map { state.images[$0].frame }
+        return BoardSnap.snap(state.images[i].frame, others: others, threshold: threshold ?? 6 / l.scale, x: x, y: y)
     }
 
     private func update(_ id: UUID, _ change: (Annotation) -> Annotation) {

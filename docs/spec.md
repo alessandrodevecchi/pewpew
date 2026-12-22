@@ -69,7 +69,7 @@ Images may overlap. Annotations always sit above every image and stay where they
 
 **Undo.** Adding, moving, reordering, cropping and removing an image can be undone.
 
-**Later.** Resizing an image with handles; snapping to the edges of other images; guides for equal spacing. Each is kept only if it adds little to the app's size.
+**Resize and snap.** The selected image shows four corner handles; dragging one resizes the image from the opposite corner, keeping its proportions. While an image moves, its edges and center snap to those of the other images, its edges touch theirs, and it snaps to a gap that already exists between two images, or to the middle between two neighbors. While it resizes, the dragged edges snap to the other images' edges. Pink guides show each match. Holding `⌘` turns snapping off.
 
 ## Requirements
 

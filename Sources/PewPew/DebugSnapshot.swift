@@ -101,6 +101,28 @@ enum DebugSnapshot {
         canvas.redo()
         describe("redo")
 
+        // Snap: move the second image 3 px from the first's left edge, then resize its top
+        // right corner 3 px past the first's right edge; both should land on the edge.
+        func boardDrag(_ from: CGPoint, to: CGPoint, snapshot: String) {
+            guard let a = canvas.debugViewPoint(board: from), let b = canvas.debugViewPoint(board: to) else { return }
+            send(.leftMouseDown, a)
+            for i in 1...6 { send(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * CGFloat(i) / 6, y: a.y + (b.y - a.y) * CGFloat(i) / 6)) }
+            write(window, to: dir.appendingPathComponent(snapshot))
+            send(.leftMouseUp, b)
+        }
+        if let moving = canvas.state.images.first(where: { $0.id == second.id }), let first = canvas.state.images.first(where: { $0.id != second.id }) {
+            let c = CGPoint(x: moving.frame.midX, y: moving.frame.midY)
+            boardDrag(c, to: CGPoint(x: c.x - moving.frame.minX + first.frame.minX + 3, y: c.y), snapshot: "editor-board-snap-move.png")
+            describe("snapped move (x should be \(first.frame.minX))")
+            if let m = canvas.state.images.first(where: { $0.id == second.id }) {
+                let corner = CGPoint(x: m.frame.maxX, y: m.frame.maxY)
+                boardDrag(corner, to: CGPoint(x: first.frame.maxX + 3, y: corner.y), snapshot: "editor-board-snap-resize.png")
+                if let r = canvas.state.images.first(where: { $0.id == second.id }) {
+                    print("board snapped resize: frame \(r.frame) scale \(r.scale) aspect before \(m.frame.width / m.frame.height) after \(r.frame.width / r.frame.height), right edge should be \(first.frame.maxX)")
+                }
+            }
+        }
+
         // Paste and drop read a private pasteboard here, never the user's.
         let pb = NSPasteboard(name: .init("dev.pewpew.snapshot"))
         let file = dir.appendingPathComponent("board-export-light.png")
