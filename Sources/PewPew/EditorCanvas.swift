@@ -90,12 +90,20 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     var onSelectionChanged: ((Annotation?) -> Void)?
     var onCancel: (() -> Void)?
     var onDone: (() -> Void)?
+    /// Images were added, removed, restacked or selected.
+    var onImagesChanged: (() -> Void)?
 
     // MARK: State
 
     let base: CGImage
     private let pixelScale: CGFloat
-    private(set) var state: EditorState
+    private(set) var state: EditorState {
+        didSet {
+            if oldValue.images.map(\.id) != state.images.map(\.id) || oldValue.images.map(\.crop) != state.images.map(\.crop) {
+                onImagesChanged?()
+            }
+        }
+    }
     private var undoStack: [EditorState] = []
     private var redoStack: [EditorState] = []
     private(set) var selection: UUID? {
@@ -108,9 +116,11 @@ final class CanvasView: NSView, NSTextFieldDelegate {
     private(set) var imageSelection: UUID? {
         didSet {
             if imageSelection != nil { selection = nil }
-            if oldValue != imageSelection { onSelectionChanged?(selected) }
+            if oldValue != imageSelection { onSelectionChanged?(selected); onImagesChanged?() }
         }
     }
+    /// Names for the layers panel, in the order images were added; they survive restacking.
+    private(set) var imageNumbers: [UUID: Int] = [:]
     /// The image the crop tool works on.
     private var activeImageID: UUID?
     /// While an image moves, the view keeps its scale and the board origin stays put on screen.
@@ -154,6 +164,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         self.state = EditorState(images: [ImageLayer(image: base)], annotations: [])
         super.init(frame: .zero)
         registerForDraggedTypes([.fileURL, .png, .tiff])
+        imageNumbers[state.images[0].id] = 1
         wantsLayer = true
         layer?.cornerRadius = 8
         layer?.cornerCurve = .continuous
@@ -807,12 +818,23 @@ extension CanvasView {
             }
             board = board.union(layer.frame)
             added.append(layer)
+            imageNumbers[layer.id] = (imageNumbers.values.max() ?? 0) + 1
         }
         if tool != .select { onToolKey?(.select) }
         mutate { $0.images += added }
         imageSelection = added.last?.id
         activeImageID = imageSelection
         window?.makeFirstResponder(self)
+    }
+
+    /// Selects an image from the layers panel.
+    func selectImage(_ id: UUID) {
+        guard state.images.count > 1 else { return }
+        commitText()
+        if tool != .select { onToolKey?(.select) }
+        imageSelection = id
+        activeImageID = id
+        needsDisplay = true
     }
 
     func reorderImage(_ order: ImageOrder) {

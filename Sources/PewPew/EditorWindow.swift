@@ -107,6 +107,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let delete = iconButton("trash", tip: "Delete the selected object (⌫)", action: #selector(deleteTapped))
         delete.isEnabled = false
         deleteButton = delete
+        let layers = iconButton("square.3.layers.3d", tip: "Layers: the board's images and their order", action: #selector(layersTapped(_:)))
+        layers.isEnabled = false
+        layersButton = layers
         let addImage = iconButton("photo.badge.plus", tip: "Add an image: pick a file, paste it (⌘V) or drag it in", action: #selector(addImageTapped))
 
         backgroundPopup.addItems(withTitles: BeautifyBackground.allCases.map(\.title))
@@ -158,7 +161,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
         let fillLabel = ChromeLabel(labelWithString: "Fill")
         fillLabel.role = .caption
-        let tools = NSStackView(views: [toolControl, palette, fillLabel, fillPopup, widthPopup, undo, redo, delete, addImage])
+        let tools = NSStackView(views: [toolControl, palette, fillLabel, fillPopup, widthPopup, undo, redo, delete, addImage, layers])
         tools.spacing = 8
         tools.setCustomSpacing(14, after: toolControl)
         tools.setCustomSpacing(14, after: palette)
@@ -224,6 +227,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             self?.toolChanged()
         }
         canvas.onSelectionChanged = { [weak self] a in self?.selectionChanged(a) }
+        canvas.onImagesChanged = { [weak self] in self?.imagesChanged() }
         canvas.onCancel = { [weak self] in self?.close() }
         canvas.onDone = { [weak self] in self?.doneTapped() }
         for popup in [fillPopup, widthPopup, backgroundPopup, framePopup] { popup.refreshChrome() }
@@ -409,6 +413,26 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     @objc private func undoTapped() { canvas.undo() }
     @objc private func redoTapped() { canvas.redo() }
     @objc private func deleteTapped() { canvas.deleteSelection() }
+
+    private weak var layersButton: NSButton?
+    private var layersPopover: NSPopover?
+
+    @objc private func layersTapped(_ sender: NSButton) {
+        if let open = layersPopover, open.isShown { open.close(); return }
+        let popover = NSPopover()
+        popover.behavior = .semitransient
+        popover.contentViewController = LayersPanel(canvas: canvas)
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        layersPopover = popover
+    }
+
+    private func imagesChanged() {
+        let several = canvas.state.images.count > 1
+        layersButton?.isEnabled = several
+        deleteButton?.isEnabled = canvas.selected != nil || canvas.selectedImage != nil
+        if !several { layersPopover?.close() }
+        (layersPopover?.contentViewController as? LayersPanel)?.reload()
+    }
 
     @objc private func addImageTapped() {
         let panel = NSOpenPanel()

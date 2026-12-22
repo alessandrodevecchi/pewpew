@@ -84,6 +84,9 @@ enum DebugSnapshot {
         canvas.reorderImage(.back)
         describe("sent back")
         write(window, to: dir.appendingPathComponent("editor-board-back.png"))
+        let panel = LayersPanel(canvas: canvas)
+        let holder = NSWindow(contentViewController: panel)
+        write(holder, to: dir.appendingPathComponent("layers-panel.png"))
         canvas.tool = .crop
         if let target = canvas.state.images.first(where: { $0.id == second.id }),
            let left = canvas.debugViewPoint(board: CGPoint(x: target.frame.minX, y: target.frame.midY)) {

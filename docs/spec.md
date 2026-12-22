@@ -57,6 +57,8 @@ A dropped image lands under the pointer. A pasted or picked image goes under the
 - removed with Delete;
 - stacked with "Bring Forward" (`⌘]`), "Send Backward" (`⌘[`), "Bring to Front" (`⌥⌘]`) and "Send to Back" (`⌥⌘[`), also in the right-click menu.
 
+The "Layers" toolbar button, active when the board holds more than one image, opens a panel listing the images, top layer first, with a thumbnail, a name that follows the order they were added, and their size. Clicking a row selects the image; buttons move it up or down one layer, or remove it. Annotations are not listed: they always sit above the images.
+
 Images may overlap. Annotations always sit above every image and stay where they are when an image moves.
 
 **Board.** The board is the smallest rectangle holding every image, and it follows them as they move. Annotations past its edge are clipped, unless "Grow canvas" is on. Space on the board not covered by an image is transparent; the background option fills it, as it fills the padding.
