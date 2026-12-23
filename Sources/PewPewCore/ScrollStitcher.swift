@@ -71,6 +71,12 @@ public struct ScrollStitcher {
             if !otherColumnMoved && framesSinceCheck >= 6 {
                 framesSinceCheck = 0
                 checkSides(frame)
+                if otherColumnMoved && strip.height - area.y.count < area.y.count / 8 {
+                    // The part followed barely moved, maybe by chance, and another one
+                    // scrolls: start again, to follow that one.
+                    restart(from: frame)
+                    return .first
+                }
             }
             return strip.add(part)
         }
@@ -106,6 +112,17 @@ public struct ScrollStitcher {
             _ = strip.add(before)
             return strip.add(after)
         }
+    }
+
+    private mutating func restart(from frame: CGImage) {
+        area = nil
+        still = nil
+        sides = []
+        otherColumnMoved = false
+        framesSinceCheck = 0
+        strip = StripStitcher(maxHeight: maxHeight)
+        last = frame
+        lastPixels = Pixels(frame)
     }
 
     private mutating func checkSides(_ frame: CGImage) {
@@ -232,6 +249,10 @@ public struct ScrollStitcher {
                 counted += 1
                 if moved { matched += 1 }
             }
+            // Mostly still with a few rows that changed, such as a highlight fading in a
+            // sidebar, or a sparse column under a header: the few rows can match somewhere
+            // else by chance, so the band says nothing.
+            if still > counted && counted >= 8 { return nil }
             if counted >= 8 { return Double(matched) / Double(counted) }
             // Content that only stayed where it was: a still band, not a plain one.
             return still >= 8 ? 0 : nil
@@ -367,7 +388,9 @@ public struct ScrollStitcher {
             }
             return (Double(still) / Double(max(1, rows.count)), Double(moved) / Double(max(1, rows.count)))
         }
-        func isMoving(_ x: Int) -> Bool { let s = shares(x); return s.moved >= 0.9 && s.moved >= s.still }
+        // A row or two that do not scroll cleanly, such as a border drawn over the content,
+        // must not make a plain margin look still.
+        func isMoving(_ x: Int) -> Bool { let s = shares(x); return s.moved >= 0.9 && s.moved + 0.02 >= s.still }
         // Shrink past every column that does not clearly move by `dy` (still, plain, or
         // moving by another amount), then grow back over plain and moving ones: a plain
         // margin goes with the moving part only when it touches it.

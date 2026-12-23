@@ -293,6 +293,42 @@ import Testing
         #expect(bytes(image) == bytes(expected))
     }
 
+    @Test func aBorderDrawnOverTheContentIsNotRepeated() {
+        // Like a chat thread: a line under the header drawn over the content, which shows
+        // through where the line stops.
+        let h = Self.frameHeight
+        let header = Self.still(Self.width, 40, seed: 3), line = plain(Self.width - 60, 1, CGColor(gray: 0.85, alpha: 1))
+        func shot(_ y: Int) -> CGImage { compose(Self.width, h, [(frame(at: y), 0, 0), (header, 0, 0), (line, 0, 40)]) }
+        var s = ScrollStitcher()
+        for y in [600, 520, 430, 350, 260, 180] { _ = s.add(shot(y)) }
+        let image = s.image()!
+        // Below the header, the page with nothing repeated. The line goes with the content
+        // under it, and the row under the line in the last frame stays out.
+        #expect(s.area == .init(x: 0..<Self.width, y: 40..<h))
+        #expect(image.height == 40 + (600 + h) - (180 + 41))
+        let body = image.cropping(to: CGRect(x: 0, y: 40, width: Self.width, height: image.height - 40))!
+        #expect(bytes(body) == bytes(frame(at: 180 + 41, body.height)))
+    }
+
+    @Test func aWideSidebarWithAFewChangingRowsIsNotFollowed() {
+        // A sidebar wider than the column, where a few rows change from frame to frame,
+        // such as a highlight: they can line up at a small offset by chance.
+        let sw = 300, w = sw + Self.width, h = Self.frameHeight
+        let sidebar = Self.still(sw, h, seed: 7), mark = Self.still(sw, 12, seed: 11)
+        func shot(_ n: Int, _ y: Int) -> CGImage {
+            compose(w, h, [(sidebar, 0, 0), (mark, 0, 100 + 4 * (n % 2)), (frame(at: y), sw, 0)])
+        }
+        var s = ScrollStitcher()
+        var y = 900
+        for n in 0..<4 { _ = s.add(shot(n, y)) }
+        for n in 4..<16 {
+            y -= 40
+            _ = s.add(shot(n, y))
+        }
+        #expect(s.area?.x == sw..<w)
+        expectPage(s, from: y, to: 900 + h)
+    }
+
     @Test func stopsAtTheMaximumHeight() {
         var s = ScrollStitcher(maxHeight: 500)
         _ = s.add(frame(at: 0))

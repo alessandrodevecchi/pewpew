@@ -23,6 +23,11 @@ struct StripStitcher {
     /// fewer are a gap between lines and stay.
     private var plainAbove = 0
     private var plainBelow = 0
+    /// Rows at the top and bottom of the frame that do not scroll cleanly, such as a border
+    /// or a shadow under a header drawn over the content. New rows are taken from inside
+    /// them.
+    private var guardTop = 0
+    private var guardBottom = 0
     private var last: Rows?
     private var lastY = 0
     private var moved = false
@@ -56,17 +61,26 @@ struct StripStitcher {
             }
             return .lost
         }
+        if dy == 0 {
+            self.last = rows
+            return .same
+        }
+        let h = size.height
+        if dy < 0 { guardTop = Self.edge(last, rows, dy, fromTop: true, limit: h / 6) }
+        if dy > 0 { guardBottom = Self.edge(last, rows, dy, fromTop: false, limit: h / 6) }
         self.last = rows
-        if dy == 0 { return .same }
         moved = true
         let y = lastY + dy
         lastY = y
         var added = 0
-        let h = size.height
-        if y + h > bottom {
-            let count = min(y + h - bottom, maxHeight - height)
-            if count > 0, let strip = Self.copy(frame, rows: (bottom - y)..<(bottom - y + count), space: space) {
-                pieces.append((bottom, strip))
+        // The rows at the edge already in the image may hold the border: draw them again
+        // from this frame, where they are clear of it.
+        let end = y + h - guardBottom
+        if end > bottom {
+            let count = min(end - bottom, maxHeight - height)
+            let from = max(guardTop, bottom - y - guardBottom)
+            if count > 0, let strip = Self.copy(frame, rows: from..<(bottom - y + count), space: space) {
+                pieces.append((y + from, strip))
                 bottom += count
                 added += count
                 let plain = rows.plain[(bottom - count - y)..<(bottom - y)]
@@ -74,9 +88,11 @@ struct StripStitcher {
                 plainBelow = trailing == count ? plainBelow + count : trailing
             }
         }
-        if y < top {
-            let count = min(top - y, maxHeight - height)
-            if count > 0, let strip = Self.copy(frame, rows: (top - y - count)..<(top - y), space: space) {
+        let start = y + guardTop
+        if start < top {
+            let count = min(top - start, maxHeight - height)
+            let to = min(h - guardBottom, top - y + guardTop)
+            if count > 0, let strip = Self.copy(frame, rows: (top - y - count)..<to, space: space) {
                 pieces.append((top - count, strip))
                 top -= count
                 added += count
@@ -177,6 +193,21 @@ struct StripStitcher {
             if best == nil || s > best!.score { best = (dy, s) }
         }
         return best?.dy
+    }
+
+    /// How many rows at one edge of `a` did not move with the content to `b`: they stay on
+    /// screen over it. Scrolling up, the content moves down and the top rows are checked;
+    /// scrolling down, the bottom ones.
+    static func edge(_ a: Rows, _ b: Rows, _ dy: Int, fromTop: Bool, limit: Int) -> Int {
+        let h = a.hashes.count
+        var count = 0
+        while count < limit {
+            let i = fromTop ? count : h - 1 - count
+            let j = i - dy
+            guard j >= 0, j < h, a.hashes[i] != b.hashes[j] else { break }
+            count += 1
+        }
+        return count == limit ? 0 : count
     }
 
     /// The share of `b`'s overlapping rows with content that equal `a` at offset `dy`.

@@ -17,8 +17,10 @@ enum DebugScrollTest {
         for (n, name) in files.enumerated() {
             guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent(name) as CFURL, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
+            let started = Date()
             let step = stitcher.add(image)
-            print("\(n) \(step) height=\(stitcher.height) other=\(stitcher.otherColumnMoved) area=\(String(describing: stitcher.area)) \(ScrollStitcher.debugNote)")
+            let ms = Int((Date().timeIntervalSince(started) * 1000).rounded())
+            print("\(n) \(ms)ms \(step) height=\(stitcher.height) other=\(stitcher.otherColumnMoved) area=\(String(describing: stitcher.area)) \(ScrollStitcher.debugNote)")
         }
         if let image = stitcher.image() { try? ImageComposer.writePNG(image, to: out, dpi: 72) }
         print("replayed \(files.count) frames -> \(out.path)")
