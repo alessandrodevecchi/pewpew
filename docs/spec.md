@@ -53,8 +53,9 @@ The flow, in order:
 
 **Joining.** The area is captured as often as ScreenCaptureKit delivers frames, without the pointer: about every 25 ms. Until something moves, only the latest frame is kept. At the first move PewPew compares two frames in vertical bands and finds the part that scrolls:
 
-- Columns that stay still or move by another amount, such as a sidebar or a second conversation next to the one being scrolled, are left out. The image is as wide as the column that scrolls.
-- Rows of that column that stay still at its top and bottom, such as a header or a message field, appear once, above and below the joined part.
+- Only the column that scrolls is joined. Columns that stay still or move by another amount, such as a sidebar or a second conversation next to the one being scrolled, keep what they showed before the first scroll.
+- Rows that stay still at the top and bottom, such as a header or a message field, appear once, above and below the joined part.
+- The image is as wide as the selected area. Beside the joined part, where the still columns have nothing to show, the image is transparent.
 - When two columns move at once, PewPew follows the one with more moving content. The other column is ignored, whatever it does later. When a column beside the joined one scrolls, the bar says that only one column is captured: the other one takes a second capture, and the editor combines the two.
 
 From then on each frame is compared with the last one that matched, row by row: the offset is the one where most rows with content are equal. A hover highlight or the scrollbar changes some rows without breaking the match. Only rows not yet seen are added, so scrolling back adds nothing.

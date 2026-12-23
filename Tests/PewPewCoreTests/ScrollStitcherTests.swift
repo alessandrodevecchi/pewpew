@@ -47,9 +47,13 @@ import Testing
         return (s, steps)
     }
 
-    /// The stitched image must be exactly the page rows from `from` to `to`.
+    /// The joined column of the stitched image must be exactly the page rows from `from`
+    /// to `to`.
     func expectPage(_ s: ScrollStitcher, from: Int, to: Int) {
-        let image = s.image()!
+        var image = s.image()!
+        if let x = s.area?.x, x.count < image.width {
+            image = image.cropping(to: CGRect(x: x.lowerBound, y: 0, width: x.count, height: image.height))!
+        }
         #expect(image.height == to - from)
         #expect(bytes(image) == bytes(frame(at: from, to - from)))
     }
@@ -144,6 +148,30 @@ import Testing
         #expect(s.add(shot(260)) == .added(140))
         #expect(s.area?.x == 100..<w)
         expectPage(s, from: 0, to: 260 + Self.frameHeight)
+    }
+
+    @Test func theStillPartsKeepTheFirstFrame() {
+        // A sidebar and a header stay as the first frame showed them; the column scrolls up
+        // and down past them, with transparent space under and over the sidebar.
+        let side = Self.still(100, Self.frameHeight - 40, seed: 7), header = Self.still(100 + Self.width, 40, seed: 3)
+        let w = 100 + Self.width, h = Self.frameHeight
+        func shot(_ y: Int) -> CGImage { compose(w, h, [(side, 0, 40), (frame(at: y), 100, 0), (header, 0, 0)]) }
+        var s = ScrollStitcher()
+        for y in [500, 500, 380, 300, 450, 580, 700] { _ = s.add(shot(y)) }
+        #expect(s.area == .init(x: 100..<w, y: 40..<h))
+        let body = (700 + h) - (300 + 40)
+        let expected = compose(w, 40 + body, [
+            (header, 0, 0),
+            (frame(at: 300 + 40, body), 100, 40),
+            (side, 0, 40 + (500 - 300)),
+        ])
+        let image = s.image()!
+        #expect(image.width == w)
+        #expect(image.height == expected.height)
+        #expect(bytes(image) == bytes(expected))
+        // Transparent under the sidebar, below where the first frame ended.
+        let px = bytes(image), bottomLeft = ((image.height - 1) * w) * 4
+        #expect(px[bottomLeft + 3] == 0)
     }
 
     @Test func twoTextColumnsJoinTheOneThatScrolls() {

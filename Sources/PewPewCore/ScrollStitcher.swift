@@ -6,8 +6,10 @@ import CoreGraphics
 /// to it, a header above it, a message field below it. Until the content first moves, the
 /// stitcher only keeps the latest frame. At the first move it compares the two frames in
 /// vertical bands to find the columns that moved, then the rows at the top and bottom of
-/// those columns that stayed still. From then on it joins only the moving part, and the
-/// image is that part with the still header and footer once, above and below it.
+/// those columns that stayed still. From then on it joins only the moving part. The image
+/// is the whole area: the joined part grows, and everything else keeps what the frame
+/// before the first move showed, with transparent space beside the joined part where that
+/// frame has nothing to show.
 public struct ScrollStitcher {
     public enum Step: Equatable {
         /// The first frame, or a new first frame before anything scrolled.
@@ -39,8 +41,8 @@ public struct ScrollStitcher {
     private var last: CGImage?
     private var lastPixels: Pixels?
     private var strip: StripStitcher
-    private var header: CGImage?
-    private var footer: CGImage?
+    /// The frame before the first move: the still parts come from it.
+    private var still: CGImage?
     /// The parts beside the joined column, checked now and then for scrolling.
     private var sides: [(x: Range<Int>, pixels: Pixels)] = []
     private var framesSinceCheck = 0
@@ -57,7 +59,8 @@ public struct ScrollStitcher {
     /// Height of the image so far, in pixels.
     public var height: Int {
         guard area != nil else { return last?.height ?? 0 }
-        return (header?.height ?? 0) + strip.height + (footer?.height ?? 0)
+        guard let area, let still else { return 0 }
+        return still.height - area.y.count + strip.height
     }
 
     public mutating func add(_ frame: CGImage) -> Step {
@@ -90,14 +93,8 @@ public struct ScrollStitcher {
             return .first
         case .moved(let found):
             area = found
-            let columns = CGRect(x: found.x.lowerBound, y: 0, width: found.x.count, height: frame.height)
-            if found.y.lowerBound > 0 {
-                header = StripStitcher.copy(last.cropping(to: columns)!, rows: 0..<found.y.lowerBound, space: Self.space(last))
-            }
-            if found.y.upperBound < frame.height {
-                footer = StripStitcher.copy(last.cropping(to: columns)!, rows: found.y.upperBound..<frame.height, space: Self.space(last))
-            }
-            strip = StripStitcher(maxHeight: maxHeight - (header?.height ?? 0) - (footer?.height ?? 0))
+            still = StripStitcher.copy(last, rows: 0..<last.height, space: Self.space(last))
+            strip = StripStitcher(maxHeight: maxHeight - (frame.height - found.y.count))
             // Columns at least 64 pixels wide beside the joined one may scroll later.
             sides = [0..<found.x.lowerBound, found.x.upperBound..<frame.width].compactMap { x in
                 guard x.count >= 64, let crop = frame.cropping(to: CGRect(x: x.lowerBound, y: 0, width: x.count, height: frame.height)),
@@ -126,16 +123,31 @@ public struct ScrollStitcher {
 
     /// The joined image, top to bottom.
     public func image() -> CGImage? {
-        guard area != nil else { return last }
+        guard let area, let still else { return last }
         guard let body = strip.image() else { return nil }
-        let parts = [header, body, footer].compactMap { $0 }
-        let h = parts.reduce(0) { $0 + $1.height }
-        guard let ctx = CGContext(data: nil, width: body.width, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: Self.space(body), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        var top = 0
-        for part in parts {
-            ctx.draw(part, in: CGRect(x: 0, y: h - top - part.height, width: part.width, height: part.height))
-            top += part.height
+        let w = still.width, head = area.y.lowerBound, foot = still.height - area.y.upperBound
+        let h = head + body.height + foot
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: Self.space(still), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // Rows go down from the top; Core Graphics goes up from the bottom.
+        func draw(_ image: CGImage, x: Int, top: Int) {
+            ctx.draw(image, in: CGRect(x: x, y: h - top - image.height, width: image.width, height: image.height))
+        }
+        // Beside the joined part, the still frame's rows stay where that frame sits in it.
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: 0, y: foot, width: w, height: body.height))
+        for x in [0..<area.x.lowerBound, area.x.upperBound..<w] where !x.isEmpty {
+            if let side = still.cropping(to: CGRect(x: x.lowerBound, y: head, width: x.count, height: area.y.count)) {
+                draw(side, x: x.lowerBound, top: head - strip.shownTop)
+            }
+        }
+        ctx.restoreGState()
+        draw(body, x: area.x.lowerBound, top: head)
+        if head > 0, let header = still.cropping(to: CGRect(x: 0, y: 0, width: w, height: head)) {
+            draw(header, x: 0, top: 0)
+        }
+        if foot > 0, let footer = still.cropping(to: CGRect(x: 0, y: area.y.upperBound, width: w, height: foot)) {
+            draw(footer, x: 0, top: head + body.height)
         }
         return ctx.makeImage()
     }

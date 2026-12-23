@@ -88,6 +88,9 @@ struct StripStitcher {
         return added == 0 && height >= maxHeight ? .full : .added(added)
     }
 
+    /// The document row at the top of `image()`.
+    var shownTop: Int { top + (plainAbove >= 48 ? plainAbove : 0) }
+
     /// The joined image, top to bottom.
     func image() -> CGImage? {
         let above = plainAbove >= 48 ? plainAbove : 0, below = plainBelow >= 48 ? plainBelow : 0
