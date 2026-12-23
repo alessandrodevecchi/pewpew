@@ -304,21 +304,36 @@ public struct ScrollStitcher {
         }
         let ha = (0..<h).map { rowHash(a, $0).0 }
         let hb = (0..<h).map { rowHash(b, $0) }
+        // A plain row, such as the line under a header, is still when it stays and the row
+        // that scrolled into its place differs; plain rows matching both ways could be either.
         func stillRow(_ y: Int) -> Bool? {
-            if hb[y].1 { return nil }
-            let shifted = y + dy >= 0 && y + dy < h && ha[y + dy] == hb[y].0
-            return ha[y] == hb[y].0 && !shifted
+            let inside = y + dy >= 0 && y + dy < h
+            let shifted = inside && ha[y + dy] == hb[y].0
+            let still = ha[y] == hb[y].0
+            if hb[y].1 && (shifted == still || !inside) { return nil }
+            return still && !shifted
         }
+        // The most common color of the moving part: its background.
+        var counts: [UInt32: Int] = [:]
+        for y in stride(from: 0, to: h, by: 4) {
+            for x in stride(from: x0, to: x1, by: 8) { counts[b[x, y], default: 0] += 1 }
+        }
+        let background = counts.max { $0.value < $1.value }?.key
+        // A plain row that stayed, right against a still block and not of the background
+        // color, such as the line under a header, joins the block even when the row that
+        // would scroll into its place is outside the frame.
+        func edge(_ y: Int) -> Bool { hb[y].1 && ha[y] == hb[y].0 && b[x0, y] != background }
+
         var top = 0, bottom = h
         // Plain rows could be either: they extend a still block but do not start one.
         var y = 0
         while y < h, stillRow(y) != false {
-            if stillRow(y) == true { top = y + 1 }
+            if stillRow(y) == true || (y == top && top > 0 && edge(y)) { top = y + 1 }
             y += 1
         }
         y = h - 1
         while y >= 0, stillRow(y) != false {
-            if stillRow(y) == true { bottom = y }
+            if stillRow(y) == true || (y == bottom - 1 && bottom < h && edge(y)) { bottom = y }
             y -= 1
         }
         // A "header" or "footer" that large is more likely content that did not change.

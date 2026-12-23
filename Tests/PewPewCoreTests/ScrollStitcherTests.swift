@@ -229,6 +229,42 @@ import Testing
         #expect(bytes(image) == bytes(expected))
     }
 
+    /// A plain image in the page's background or another color.
+    func plain(_ w: Int, _ h: Int, _ color: CGColor = CGColor(red: 240 / 255, green: 240 / 255, blue: 240 / 255, alpha: 1)) -> CGImage {
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(color)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()!
+    }
+
+    @Test func theBounceAtTheTopOfThePageIsLeftOut() {
+        let h = Self.frameHeight
+        // Scrolled past the top: empty space above the first row, then back.
+        func bounce(_ k: Int) -> CGImage { compose(Self.width, h, [(plain(Self.width, k), 0, 0), (frame(at: 0, h - k), 0, k)]) }
+        var s = ScrollStitcher()
+        for y in [400, 250, 100, 0] { _ = s.add(frame(at: y)) }
+        for k in [60, 90, 30] { _ = s.add(bounce(k)) }
+        _ = s.add(frame(at: 0))
+        expectPage(s, from: 0, to: 400 + h)
+    }
+
+    @Test func theLineUnderAStillHeaderIsNotRepeatedScrollingUp() {
+        let h = Self.frameHeight
+        let header = Self.still(Self.width, 40, seed: 3), line = plain(Self.width, 2, CGColor(gray: 0.8, alpha: 1))
+        func shot(_ y: Int) -> CGImage { compose(Self.width, h, [(frame(at: y), 0, 0), (header, 0, 0), (line, 0, 40)]) }
+        var s = ScrollStitcher()
+        for y in [600, 500, 380, 260] { _ = s.add(shot(y)) }
+        #expect(s.area?.y == 42..<h)
+        let expected = compose(Self.width, 42 + (600 + h) - (260 + 42), [
+            (header, 0, 0), (line, 0, 40), (frame(at: 260 + 42, (600 + h) - (260 + 42)), 0, 42),
+        ])
+        let image = s.image()!
+        #expect(image.height == expected.height)
+        #expect(bytes(image) == bytes(expected))
+    }
+
     @Test func stopsAtTheMaximumHeight() {
         var s = ScrollStitcher(maxHeight: 500)
         _ = s.add(frame(at: 0))

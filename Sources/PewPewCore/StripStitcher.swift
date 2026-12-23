@@ -18,6 +18,11 @@ struct StripStitcher {
     var height: Int { bottom - top }
 
     private var pieces: [(y: Int, image: CGImage)] = []
+    /// Plain rows at each end, beyond the first frame. Scrolling past the end of a page
+    /// bounces and shows empty space there; 48 rows or more are left out of the image,
+    /// fewer are a gap between lines and stay.
+    private var plainAbove = 0
+    private var plainBelow = 0
     private var last: Rows?
     private var lastY = 0
     private var moved = false
@@ -64,6 +69,9 @@ struct StripStitcher {
                 pieces.append((bottom, strip))
                 bottom += count
                 added += count
+                let plain = rows.plain[(bottom - count - y)..<(bottom - y)]
+                let trailing = plain.reversed().prefix { $0 }.count
+                plainBelow = trailing == count ? plainBelow + count : trailing
             }
         }
         if y < top {
@@ -72,6 +80,9 @@ struct StripStitcher {
                 pieces.append((top - count, strip))
                 top -= count
                 added += count
+                let plain = rows.plain[(top - y)..<(top - y + count)]
+                let leading = plain.prefix { $0 }.count
+                plainAbove = leading == count ? plainAbove + count : leading
             }
         }
         return added == 0 && height >= maxHeight ? .full : .added(added)
@@ -79,12 +90,14 @@ struct StripStitcher {
 
     /// The joined image, top to bottom.
     func image() -> CGImage? {
-        guard height > 0, let ctx = CGContext(
-            data: nil, width: size.width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        let above = plainAbove >= 48 ? plainAbove : 0, below = plainBelow >= 48 ? plainBelow : 0
+        let shown = height - above - below
+        guard shown > 0, let ctx = CGContext(
+            data: nil, width: size.width, height: shown, bitsPerComponent: 8, bytesPerRow: 0,
             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         for piece in pieces {
             // Document rows go down; Core Graphics goes up from the bottom.
-            let rect = CGRect(x: 0, y: bottom - piece.y - piece.image.height, width: size.width, height: piece.image.height)
+            let rect = CGRect(x: 0, y: bottom - below - piece.y - piece.image.height, width: size.width, height: piece.image.height)
             ctx.draw(piece.image, in: rect)
         }
         return ctx.makeImage()
