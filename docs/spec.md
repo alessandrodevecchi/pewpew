@@ -55,7 +55,7 @@ The flow, in order:
 
 - Columns that stay still or move by another amount, such as a sidebar or a second conversation next to the one being scrolled, are left out. The image is as wide as the column that scrolls.
 - Rows of that column that stay still at its top and bottom, such as a header or a message field, appear once, above and below the joined part.
-- When two columns move at once, PewPew follows the one with more moving content. The other column is ignored, whatever it does later.
+- When two columns move at once, PewPew follows the one with more moving content. The other column is ignored, whatever it does later. When a column beside the joined one scrolls, the bar says that only one column is captured: the other one takes a second capture, and the editor combines the two.
 
 From then on each frame is compared with the last one that matched, row by row: the offset is the one where most rows with content are equal. A hover highlight or the scrollbar changes some rows without breaking the match. Only rows not yet seen are added, so scrolling back adds nothing.
 

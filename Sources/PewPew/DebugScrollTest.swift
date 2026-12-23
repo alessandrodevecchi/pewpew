@@ -41,14 +41,16 @@ enum DebugScrollTest {
         let left = column(0, 400, "Channel")
         // "both": the left column also scrolls, up and by half the amount.
         let both = args.contains("both")
-        if both {
-            left.contentView.scroll(to: NSPoint(x: 0, y: 1200))
-            left.reflectScrolledClipView(left.contentView)
-        }
         let scroll = column(401, size.width - 401, "Reply")
         window.contentView = content
         window.orderFrontRegardless()
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        if both {
+            // After layout: before it the text view cannot scroll that far.
+            left.contentView.scroll(to: NSPoint(x: 0, y: 1200))
+            left.reflectScrolledClipView(left.contentView)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        }
 
         let clip = scroll.contentView
         let area = window.convertToScreen(content.convert(content.bounds, to: nil)).integral
@@ -71,6 +73,7 @@ enum DebugScrollTest {
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         let scrolled = clip.bounds.minY
+        if both { session.debugLog.append("left column at \(left.contentView.bounds.minY), started at 1200") }
         session.finish()
         let deadline = Date().addingTimeInterval(5)
         while !done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }

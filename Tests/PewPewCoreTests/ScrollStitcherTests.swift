@@ -196,6 +196,23 @@ import Testing
         expectPage(s, from: 1850, to: 2100 + Self.frameHeight)
     }
 
+    @Test func anotherColumnScrollingIsReported() {
+        var s = ScrollStitcher()
+        // The right column scrolls; the left one holds still for a while, then scrolls too.
+        var r = 2100
+        for _ in 0..<10 {
+            _ = s.add(columns(0, r))
+            r -= 20
+        }
+        #expect(!s.otherColumnMoved)
+        for l in stride(from: 30, through: 300, by: 30) {
+            _ = s.add(columns(l, r))
+            r -= 20
+        }
+        #expect(s.otherColumnMoved)
+        expectPage(s, from: r + 20, to: 2100 + Self.frameHeight)
+    }
+
     @Test func aStillHeaderAndFooterAppearOnce() {
         let header = Self.still(Self.width, 40, seed: 3), footer = Self.still(Self.width, 50, seed: 5)
         let h = Self.frameHeight

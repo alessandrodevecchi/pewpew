@@ -99,7 +99,7 @@ final class ScrollCapture {
                 let step = stitcher.add(image)
                 #if DEBUG
                 let ms = { (d: Date) in Int((Date().timeIntervalSince(d) * 1000).rounded()) }
-                debugLog.append("t=\(ms(debugStart)) work=\(ms(started))ms \(step) height=\(stitcher.height) area=\(String(describing: stitcher.area)) \(ScrollStitcher.debugNote)")
+                debugLog.append("t=\(ms(debugStart)) work=\(ms(started))ms \(step) height=\(stitcher.height) other=\(stitcher.otherColumnMoved) area=\(String(describing: stitcher.area)) \(ScrollStitcher.debugNote)")
                 #endif
                 show(step)
             }
@@ -129,8 +129,13 @@ final class ScrollCapture {
         switch step {
         case .lost: bar?.set("Scrolled too fast: scroll back a little")
         case .full: bar?.set("Maximum height reached: \(points) pt")
-        default: bar?.set(stitcher.height > Int(frameWindow.map { $0.frame.height * scale } ?? 0)
-            ? "\(points) pt captured" : "Scroll the area, then press Done")
+        default:
+            if stitcher.otherColumnMoved {
+                bar?.set("\(points) pt. One column only: capture the other separately, then combine")
+            } else {
+                bar?.set(stitcher.height > Int(frameWindow.map { $0.frame.height * scale } ?? 0)
+                    ? "\(points) pt captured" : "Scroll the area, then press Done")
+            }
         }
     }
 
@@ -200,14 +205,14 @@ private final class ScrollBarPanel: NSPanel {
     init(done: @escaping () -> Void, cancel: @escaping () -> Void) {
         self.done = done
         cancelAction = cancel
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 420, height: 44),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 600, height: 44),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .statusBar
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 420, height: 44))
+        let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 600, height: 44))
         effect.material = .hudWindow
         effect.state = .active
         effect.wantsLayer = true

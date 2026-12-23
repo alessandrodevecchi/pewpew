@@ -41,6 +41,13 @@ public struct ScrollStitcher {
     private var strip: StripStitcher
     private var header: CGImage?
     private var footer: CGImage?
+    /// The parts beside the joined column, checked now and then for scrolling.
+    private var sides: [(x: Range<Int>, pixels: Pixels)] = []
+    private var framesSinceCheck = 0
+
+    /// A column beside the joined one scrolled too. Only one column is joined: the user can
+    /// capture the other one separately and combine the two in the editor.
+    public private(set) var otherColumnMoved = false
 
     public init(maxHeight: Int = 30_000) {
         self.maxHeight = maxHeight
@@ -57,6 +64,11 @@ public struct ScrollStitcher {
         if let area {
             guard frame.width == last?.width, frame.height == last?.height,
                   let part = frame.cropping(to: Self.rect(area)) else { return .lost }
+            framesSinceCheck += 1
+            if !otherColumnMoved && framesSinceCheck >= 6 {
+                framesSinceCheck = 0
+                checkSides(frame)
+            }
             return strip.add(part)
         }
         guard let pixels = Pixels(frame) else { return .lost }
@@ -86,10 +98,29 @@ public struct ScrollStitcher {
                 footer = StripStitcher.copy(last.cropping(to: columns)!, rows: found.y.upperBound..<frame.height, space: Self.space(last))
             }
             strip = StripStitcher(maxHeight: maxHeight - (header?.height ?? 0) - (footer?.height ?? 0))
+            // Columns at least 64 pixels wide beside the joined one may scroll later.
+            sides = [0..<found.x.lowerBound, found.x.upperBound..<frame.width].compactMap { x in
+                guard x.count >= 64, let crop = frame.cropping(to: CGRect(x: x.lowerBound, y: 0, width: x.count, height: frame.height)),
+                      let pixels = Pixels(crop) else { return nil }
+                return (x, pixels)
+            }
             self.lastPixels = nil
             guard let before = last.cropping(to: Self.rect(found)), let after = frame.cropping(to: Self.rect(found)) else { return .lost }
             _ = strip.add(before)
             return strip.add(after)
+        }
+    }
+
+    private mutating func checkSides(_ frame: CGImage) {
+        for (i, side) in sides.enumerated() {
+            guard let crop = frame.cropping(to: CGRect(x: side.x.lowerBound, y: 0, width: side.x.count, height: frame.height)),
+                  let pixels = Pixels(crop) else { continue }
+            let m = Self.motion(from: side.pixels, to: pixels)
+            #if DEBUG
+            Self.debugNote = "side \(side.x): \(String(describing: m))"
+            #endif
+            if case .moved = m { otherColumnMoved = true }
+            sides[i].pixels = pixels
         }
     }
 
@@ -175,17 +206,23 @@ public struct ScrollStitcher {
 
         /// Share of band `b`'s rows with content that equal `other` at offset `dy`, or nil
         /// when too few rows have content. Rows that stayed where they were, such as a
-        /// header, are left out: they say the band holds still parts, not that it is still.
+        /// header, are left out: they say the band holds still parts. A band with nothing
+        /// but such rows is still and scores 0.
         func score(_ other: Bands, band b: Int, dy: Int) -> Double? {
-            var counted = 0, matched = 0
+            var counted = 0, matched = 0, still = 0
             for y in max(0, -dy)..<min(height, height - dy) where !plain[y * count + b] {
                 let here = hashes[y * count + b]
                 let moved = other.hashes[(y + dy) * count + b] == here
-                if !moved && other.hashes[y * count + b] == here { continue }
+                if !moved && other.hashes[y * count + b] == here {
+                    still += 1
+                    continue
+                }
                 counted += 1
                 if moved { matched += 1 }
             }
-            return counted >= 8 ? Double(matched) / Double(counted) : nil
+            if counted >= 8 { return Double(matched) / Double(counted) }
+            // Content that only stayed where it was: a still band, not a plain one.
+            return still >= 8 ? 0 : nil
         }
     }
 
@@ -217,13 +254,27 @@ public struct ScrollStitcher {
                 for i in list where i != y { votes[i - y, default: 0] += 1 }
             }
         }
+        // For each offset, the bands that move by it, the bands that do something else
+        // (stay, or move by another offset), and plain bands that could be either. The
+        // moving part is the run of moving and plain bands with the most moving ones.
         var best: (dy: Int, moving: [Bool], bands: Int, votes: Int)?
         for (dy, n) in votes.filter({ $0.value >= 3 }).sorted(by: { $0.value > $1.value }).prefix(5) {
-            let moving = (0..<bb.count).map { (bb.score(ba, band: $0, dy: dy) ?? 0) >= 0.6 }
-            let count = moving.filter { $0 }.count
-            guard count > 0 else { continue }
-            if best == nil || count > best!.bands || (count == best!.bands && n > best!.votes) {
-                best = (dy, moving, count, n)
+            let scores = (0..<bb.count).map { bb.score(ba, band: $0, dy: dy) }
+            var run: (start: Int, end: Int, count: Int)?
+            var start = 0, count = 0
+            for band in 0...bb.count {
+                let other = band == bb.count || (scores[band].map { $0 < 0.6 } ?? false)
+                if other {
+                    if count > 0 && count > (run?.count ?? 0) { run = (start, band, count) }
+                    start = band + 1
+                    count = 0
+                } else if (scores[band] ?? 0) >= 0.6 {
+                    count += 1
+                }
+            }
+            guard let run else { continue }
+            if best == nil || run.count > best!.bands || (run.count == best!.bands && n > best!.votes) {
+                best = (dy, (0..<bb.count).map { $0 >= run.start && $0 < run.end }, run.count, n)
             }
         }
         guard let best else { return nil }
@@ -289,15 +340,18 @@ public struct ScrollStitcher {
             }
             return (Double(still) / Double(max(1, rows.count)), Double(moved) / Double(max(1, rows.count)))
         }
-        func isMoving(_ x: Int) -> Bool { let s = shares(x); return s.moved >= 0.7 && s.moved >= s.still }
+        func isMoving(_ x: Int) -> Bool { let s = shares(x); return s.moved >= 0.9 && s.moved >= s.still }
         // Shrink past every column that does not clearly move by `dy` (still, plain, or
         // moving by another amount), then grow back over plain and moving ones: a plain
         // margin goes with the moving part only when it touches it.
+        // The bands already decided the part; the pixels only adjust each edge, by at most
+        // one band either way.
         func movesClearly(_ x: Int) -> Bool { let s = shares(x); return s.moved >= 0.7 && s.moved > s.still }
-        while x1 - x0 > 1 && !movesClearly(x0) { x0 += 1 }
-        while x1 - x0 > 1 && !movesClearly(x1 - 1) { x1 -= 1 }
-        while x0 > 0 && isMoving(x0 - 1) { x0 -= 1 }
-        while x1 < w && isMoving(x1) { x1 += 1 }
+        let (b0, b1) = (x0, x1)
+        while x0 < min(b0 + bw, x1 - 1) && !movesClearly(x0) { x0 += 1 }
+        while x1 > max(b1 - bw, x0 + 1) && !movesClearly(x1 - 1) { x1 -= 1 }
+        while x0 > max(0, b0 - bw) && isMoving(x0 - 1) { x0 -= 1 }
+        while x1 < min(w, b1 + bw) && isMoving(x1) { x1 += 1 }
         #if DEBUG
         debugNote = "dy=\(dy) bands=\(moving.map { $0 ? "1" : "0" }.joined()) rows=\(rows.count) " +
             (x1..<min(w, x1 + 4)).map { "x\($0):\(shares($0))" }.joined(separator: " ")
