@@ -2,36 +2,56 @@
 import AppKit
 import PewPewCore
 
-/// `--scroll-test <out.png>`: a real scrolling capture of a PewPew window with long text.
-/// The code scrolls the text view itself; the mouse and keyboard are never used. The window
-/// closes at the end and the result goes to `out.png`.
+/// `--scroll-test <out.png> [step] [interval-ms]`: a real scrolling capture of a PewPew
+/// window like a chat app: a header, a still column with text, and a column the code
+/// scrolls. The mouse and keyboard are never used. The window closes at the end; the
+/// result goes to `out.png` and a log of every frame to `out.png.log`.
 @MainActor
 enum DebugScrollTest {
     static func runIfRequested() -> Bool {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--scroll-test"), args.count > i + 1 else { return false }
         let out = URL(fileURLWithPath: args[i + 1])
+        let step = args.count > i + 2 ? CGFloat(Double(args[i + 2]) ?? 70) : 70
+        let interval = args.count > i + 3 ? (Double(args[i + 3]) ?? 150) / 1000 : 0.15
         try? FileManager.default.removeItem(at: out)
         let screen = NSScreen.main!
-        let size = NSSize(width: 520, height: 360)
+        let size = NSSize(width: 860, height: 420)
         let window = NSWindow(contentRect: NSRect(x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.midY - size.height / 2,
                                                   width: size.width, height: size.height),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "PewPew scroll test"
         window.level = .floating
-        let scroll = NSTextView.scrollableTextView()
-        scroll.frame = NSRect(origin: .zero, size: size)
-        let text = scroll.documentView as! NSTextView
-        text.font = .systemFont(ofSize: 14)
-        text.string = (1...220).map { n in
-            "Message \(n): " + String(repeating: ["lorem ", "ipsum ", "dolor ", "amet "][n % 4], count: 1 + n % 9)
-        }.joined(separator: "\n")
-        window.contentView = scroll
+        let content = NSView(frame: NSRect(origin: .zero, size: size))
+        let header = NSTextField(labelWithString: "# team-test  ·  header that stays still")
+        header.font = .boldSystemFont(ofSize: 16)
+        header.frame = NSRect(x: 12, y: size.height - 34, width: 600, height: 24)
+        content.addSubview(header)
+        func column(_ x: CGFloat, _ width: CGFloat, _ prefix: String) -> NSScrollView {
+            let scroll = NSTextView.scrollableTextView()
+            scroll.frame = NSRect(x: x, y: 0, width: width, height: size.height - 44)
+            let text = scroll.documentView as! NSTextView
+            text.font = .systemFont(ofSize: 14)
+            text.string = (1...220).map { n in
+                "\(prefix) \(n): " + String(repeating: ["lorem ", "ipsum ", "dolor ", "amet "][n % 4], count: 1 + n % 7)
+            }.joined(separator: "\n")
+            content.addSubview(scroll)
+            return scroll
+        }
+        let left = column(0, 400, "Channel")
+        // "both": the left column also scrolls, up and by half the amount.
+        let both = args.contains("both")
+        if both {
+            left.contentView.scroll(to: NSPoint(x: 0, y: 1200))
+            left.reflectScrolledClipView(left.contentView)
+        }
+        let scroll = column(401, size.width - 401, "Reply")
+        window.contentView = content
         window.orderFrontRegardless()
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
 
         let clip = scroll.contentView
-        let area = window.convertToScreen(scroll.convert(clip.frame, to: nil)).integral
+        let area = window.convertToScreen(content.convert(content.bounds, to: nil)).integral
         let session = ScrollCapture(url: out)
         var result: URL?
         var done = false
@@ -40,24 +60,27 @@ enum DebugScrollTest {
             done = true
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        let step: CGFloat = 70, steps = 20
-        for _ in 0..<steps {
+        while clip.bounds.minY < 1400 {
             clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + step))
             scroll.reflectScrolledClipView(clip)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            if both {
+                left.contentView.scroll(to: NSPoint(x: 0, y: max(0, left.contentView.bounds.minY - step / 2)))
+                left.reflectScrolledClipView(left.contentView)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(interval))
         }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         let scrolled = clip.bounds.minY
         session.finish()
         let deadline = Date().addingTimeInterval(5)
         while !done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         window.orderOut(nil)
-        guard let result, let image = ImageComposer.loadImage(result) else {
-            try? session.debugLog.joined(separator: "\n").write(to: out.appendingPathExtension("log"), atomically: true, encoding: .utf8)
-            print("scroll-test failed: no image")
-            return true
-        }
         let scale = screen.backingScaleFactor
-        let summary = "scroll-test area=\(NSStringFromRect(area)) scale=\(scale) scrolled=\(scrolled) expected height=\(area.height + scrolled) pt got=\(CGFloat(image.height) / scale) pt"
+        var summary = "scroll-test failed: no image"
+        if let result, let image = ImageComposer.loadImage(result) {
+            summary = "scroll-test scale=\(scale) step=\(step) interval=\(interval) scrolled=\(scrolled) " +
+                "image=\(CGFloat(image.width) / scale)x\(CGFloat(image.height) / scale) pt, column \(size.width - 401) pt wide"
+        }
         print(summary)
         try? (session.debugLog + [summary]).joined(separator: "\n").write(to: out.appendingPathExtension("log"), atomically: true, encoding: .utf8)
         return true

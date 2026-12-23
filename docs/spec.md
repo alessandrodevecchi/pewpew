@@ -51,9 +51,15 @@ The flow, in order:
 3. The user scrolls the area with the trackpad or the wheel, down or up. PewPew never scrolls or moves the pointer: it needs only the Screen Recording permission.
 4. Done, or the shortcut again, ends the capture. The joined image goes through the usual "after capture" actions, as an area capture does.
 
-**Joining.** The area is captured several times a second with ScreenCaptureKit, without the pointer. Each frame is compared with the last frame that matched, row by row: the scroll offset is the one where most rows with content are equal. A hover highlight or the scrollbar changes some rows without breaking the match. Only rows not yet seen are added, so scrolling back adds nothing.
+**Joining.** The area is captured as often as ScreenCaptureKit delivers frames, without the pointer: about every 25 ms. Until something moves, only the latest frame is kept. At the first move PewPew compares two frames in vertical bands and finds the part that scrolls:
 
-**Limits.** A scroll larger than the area between two frames cannot be matched: the bar asks to scroll back a little, and the next frame that matches continues the image. Parts that stay still inside the area, such as a header, are not removed. The image stops at 30,000 pixels in height. The macOS scrollbar, shown while scrolling, can leave marks at the right edge of the area.
+- Columns that stay still or move by another amount, such as a sidebar or a second conversation next to the one being scrolled, are left out. The image is as wide as the column that scrolls.
+- Rows of that column that stay still at its top and bottom, such as a header or a message field, appear once, above and below the joined part.
+- When two columns move at once, PewPew follows the one with more moving content. The other column is ignored, whatever it does later.
+
+From then on each frame is compared with the last one that matched, row by row: the offset is the one where most rows with content are equal. A hover highlight or the scrollbar changes some rows without breaking the match. Only rows not yet seen are added, so scrolling back adds nothing.
+
+**Limits.** A scroll larger than the area between two frames cannot be matched: the bar asks to scroll back a little, and the next frame that matches continues the image. The image stops at 30,000 pixels in height. A sticky element inside the scrolling column, such as a date label, can repeat when scrolling up.
 
 ## Combine captures
 

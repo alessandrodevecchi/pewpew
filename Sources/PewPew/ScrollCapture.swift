@@ -22,6 +22,7 @@ final class ScrollCapture {
     private var previousApp: NSRunningApplication?
     #if DEBUG
     var debugLog: [String] = []
+    let debugStart = Date()
     #endif
 
     init(url: URL) {
@@ -85,16 +86,24 @@ final class ScrollCapture {
             config.height = Int((rect.height * scale).rounded())
             config.showsCursor = false
             config.captureResolution = .best
+            // The next frame is captured while this one is joined, so frames come as fast as
+            // ScreenCaptureKit delivers them: the faster they come, the faster one can scroll.
+            var next = Task { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
             while running {
-                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                let image = try await next.value
                 guard running else { break }
+                next = Task { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
+                #if DEBUG
+                let started = Date()
+                #endif
                 let step = stitcher.add(image)
                 #if DEBUG
-                debugLog.append("\(step) height=\(stitcher.height) frame=\(image.width)x\(image.height)")
+                let ms = { (d: Date) in Int((Date().timeIntervalSince(d) * 1000).rounded()) }
+                debugLog.append("t=\(ms(debugStart)) work=\(ms(started))ms \(step) height=\(stitcher.height) area=\(String(describing: stitcher.area)) \(ScrollStitcher.debugNote)")
                 #endif
                 show(step)
-                try await Task.sleep(for: .milliseconds(30))
             }
+            next.cancel()
         } catch {
             #if DEBUG
             print("scroll capture error: \(error)")

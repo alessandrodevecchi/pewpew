@@ -65,7 +65,6 @@ import Testing
     @Test func scrollingUpJoinsThePage() {
         let (s, _) = stitch([2000, 1900, 1700, 1450, 1449, 1200])
         expectPage(s, from: 1200, to: 2000 + Self.frameHeight)
-        #expect(s.top == -800)
     }
 
     @Test func goingBackAddsNothing() {
@@ -107,6 +106,110 @@ import Testing
         ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 0.1))
         ctx.fill(CGRect(x: 0, y: 100, width: next.width, height: 60))
         #expect(s.add(ctx.makeImage()!) == .added(90))
+    }
+
+    /// Random "text" that never moves, as in a sidebar or a header.
+    static func still(_ w: Int, _ h: Int, seed: UInt32) -> CGImage {
+        var pixels = [UInt32](repeating: 0xFF30_2040, count: w * h)
+        var s = seed
+        for i in 0..<(w * h) {
+            s = s &* 1_664_525 &+ 1_013_904_223
+            if (s >> 16) % 4 == 0 { pixels[i] = 0xFF00_0000 | (s >> 8) }
+        }
+        let ctx = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return ctx.makeImage()!
+    }
+
+    /// Draws images stacked from the top, each at its x.
+    func compose(_ w: Int, _ h: Int, _ parts: [(image: CGImage, x: Int, y: Int)]) -> CGImage {
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        for p in parts {
+            ctx.draw(p.image, in: CGRect(x: p.x, y: h - p.y - p.image.height, width: p.image.width, height: p.image.height))
+        }
+        return ctx.makeImage()!
+    }
+
+    @Test func aStillColumnBesideTheScrollingOneIsLeftOut() {
+        let side = Self.still(100, Self.frameHeight, seed: 7)
+        let w = 100 + Self.width
+        func shot(_ y: Int) -> CGImage { compose(w, Self.frameHeight, [(side, 0, 0), (frame(at: y), 100, 0)]) }
+        var s = ScrollStitcher()
+        _ = s.add(shot(0))
+        #expect(s.add(shot(0)) == .same)
+        #expect(s.add(shot(120)) == .added(120))
+        #expect(s.add(shot(260)) == .added(140))
+        #expect(s.area?.x == 100..<w)
+        expectPage(s, from: 0, to: 260 + Self.frameHeight)
+    }
+
+    @Test func twoTextColumnsJoinTheOneThatScrolls() {
+        // Like a channel next to a thread: both hold text, the user scrolls one of them.
+        let other = frame(at: 1500)
+        let w = 2 * Self.width + 1
+        let divider = Self.still(1, Self.frameHeight, seed: 9)
+        for scrollLeft in [true, false] {
+            func shot(_ y: Int) -> CGImage {
+                scrollLeft
+                    ? compose(w, Self.frameHeight, [(frame(at: y), 0, 0), (divider, Self.width, 0), (other, Self.width + 1, 0)])
+                    : compose(w, Self.frameHeight, [(other, 0, 0), (divider, Self.width, 0), (frame(at: y), Self.width + 1, 0)])
+            }
+            var s = ScrollStitcher()
+            for y in [0, 0, 60, 150, 260, 300] { _ = s.add(shot(y)) }
+            #expect(s.area?.x == (scrollLeft ? 0..<Self.width : (Self.width + 1)..<w))
+            expectPage(s, from: 0, to: 300 + Self.frameHeight)
+        }
+    }
+
+    /// Two text columns with a divider; the right one shows the page from row 1500 down.
+    func columns(_ left: Int, _ right: Int) -> CGImage {
+        compose(2 * Self.width + 1, Self.frameHeight, [
+            (frame(at: left), 0, 0), (Self.still(1, Self.frameHeight, seed: 9), Self.width, 0), (frame(at: right), Self.width + 1, 0),
+        ])
+    }
+
+    /// The image is one column joined exactly, whichever was followed.
+    func expectOneColumn(_ s: ScrollStitcher, left: (Int, Int), right: (Int, Int)) {
+        if s.area?.x == 0..<Self.width {
+            expectPage(s, from: left.0, to: left.1 + Self.frameHeight)
+        } else {
+            #expect(s.area?.x == (Self.width + 1)..<(2 * Self.width + 1))
+            expectPage(s, from: right.0, to: right.1 + Self.frameHeight)
+        }
+    }
+
+    @Test func bothColumnsScrollingAtOnceFollowsOne() {
+        // Opposite directions, different amounts, from the first move on.
+        var s = ScrollStitcher()
+        for (l, r) in [(0, 2100), (60, 2060), (130, 2000), (200, 1950), (260, 1900)] { _ = s.add(columns(l, r)) }
+        expectOneColumn(s, left: (0, 260), right: (1900, 2100))
+    }
+
+    @Test func theOtherColumnScrollingLaterIsIgnored() {
+        var s = ScrollStitcher()
+        // The right column scrolls up, then the left one starts scrolling down and back up.
+        for (l, r) in [(0, 2100), (0, 2040), (50, 1980), (120, 1900), (40, 1850)] { _ = s.add(columns(l, r)) }
+        #expect(s.area?.x == (Self.width + 1)..<(2 * Self.width + 1))
+        expectPage(s, from: 1850, to: 2100 + Self.frameHeight)
+    }
+
+    @Test func aStillHeaderAndFooterAppearOnce() {
+        let header = Self.still(Self.width, 40, seed: 3), footer = Self.still(Self.width, 50, seed: 5)
+        let h = Self.frameHeight
+        func shot(_ y: Int) -> CGImage { compose(Self.width, h, [(frame(at: y), 0, 0), (header, 0, 0), (footer, 0, h - 50)]) }
+        var s = ScrollStitcher()
+        for y in [0, 90, 200, 330] { _ = s.add(shot(y)) }
+        #expect(s.area?.y == 40..<(h - 50))
+        #expect(s.area?.x == 0..<Self.width)
+        let expected = compose(Self.width, 40 + (330 + h - 50 - 40) + 50, [
+            (header, 0, 0), (frame(at: 40, 330 + h - 50 - 40), 0, 40), (footer, 0, 40 + 330 + h - 90),
+        ])
+        let image = s.image()!
+        #expect(image.height == expected.height)
+        #expect(bytes(image) == bytes(expected))
     }
 
     @Test func stopsAtTheMaximumHeight() {
