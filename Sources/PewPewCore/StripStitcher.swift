@@ -24,10 +24,14 @@ struct StripStitcher {
     private var plainAbove = 0
     private var plainBelow = 0
     /// Rows at the top and bottom of the frame that do not scroll cleanly, such as a border
-    /// or a shadow under a header drawn over the content. New rows are taken from inside
-    /// them.
+    /// or a shadow under a header drawn over the content, or the empty bottom of a header.
+    /// New rows are taken from inside them.
     private var guardTop = 0
     private var guardBottom = 0
+    /// What the rows near each edge did when last seen with content: true when they moved
+    /// with it, false when they did not. Unknown while only empty rows passed.
+    private var edgeTop: [Bool?] = []
+    private var edgeBottom: [Bool?] = []
     private var last: Rows?
     private var lastY = 0
     private var moved = false
@@ -66,8 +70,12 @@ struct StripStitcher {
             return .same
         }
         let h = size.height
-        if dy < 0 { guardTop = Self.edge(last, rows, dy, fromTop: true, limit: h / 6) }
-        if dy > 0 { guardBottom = Self.edge(last, rows, dy, fromTop: false, limit: h / 6) }
+        if edgeTop.isEmpty {
+            edgeTop = Array(repeating: nil, count: h / 6)
+            edgeBottom = Array(repeating: nil, count: h / 6)
+        }
+        if dy < 0 { guardTop = Self.edge(&edgeTop, last, rows, dy, fromTop: true) }
+        if dy > 0 { guardBottom = Self.edge(&edgeBottom, last, rows, dy, fromTop: false) }
         self.last = rows
         moved = true
         let y = lastY + dy
@@ -195,19 +203,23 @@ struct StripStitcher {
         return best?.dy
     }
 
-    /// How many rows at one edge of `a` did not move with the content to `b`: they stay on
-    /// screen over it. Scrolling up, the content moves down and the top rows are checked;
-    /// scrolling down, the bottom ones.
-    static func edge(_ a: Rows, _ b: Rows, _ dy: Int, fromTop: Bool, limit: Int) -> Int {
+    /// Updates what the rows at one edge of `a` did on the way to `b`, and returns how many
+    /// rows from the edge come before the first one seen moving with the content. Rows that
+    /// stay on screen over the content never move with it. Scrolling up, the content moves
+    /// down and the top rows are checked; scrolling down, the bottom ones.
+    static func edge(_ seen: inout [Bool?], _ a: Rows, _ b: Rows, _ dy: Int, fromTop: Bool) -> Int {
         let h = a.hashes.count
-        var count = 0
-        while count < limit {
-            let i = fromTop ? count : h - 1 - count
+        // Only rows with content of their own say something: an empty row with a border at
+        // its side looks like every other empty row.
+        var counts: [UInt64: Int] = [:]
+        for hash in a.hashes { counts[hash, default: 0] += 1 }
+        for k in seen.indices {
+            let i = fromTop ? k : h - 1 - k
             let j = i - dy
-            guard j >= 0, j < h, a.hashes[i] != b.hashes[j] else { break }
-            count += 1
+            guard j >= 0, j < h, !a.plain[i], counts[a.hashes[i]]! <= 2 else { continue }
+            seen[k] = a.hashes[i] == b.hashes[j]
         }
-        return count == limit ? 0 : count
+        return seen.firstIndex { $0 == true } ?? 0
     }
 
     /// The share of `b`'s overlapping rows with content that equal `a` at offset `dy`.

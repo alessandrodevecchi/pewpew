@@ -293,15 +293,19 @@ public struct ScrollStitcher {
         var best: (dy: Int, moving: [Bool], bands: Int, votes: Int)?
         for (dy, n) in votes.filter({ $0.value >= 3 }).sorted(by: { $0.value > $1.value }).prefix(5) {
             let scores = (0..<bb.count).map { bb.score(ba, band: $0, dy: dy) }
+            // The run spans its first to its last moving band: plain bands at its ends may
+            // belong to the next column, and the pixels decide them.
             var run: (start: Int, end: Int, count: Int)?
-            var start = 0, count = 0
+            var start: Int?, end = 0, count = 0
             for band in 0...bb.count {
                 let other = band == bb.count || (scores[band].map { $0 < 0.6 } ?? false)
                 if other {
-                    if count > 0 && count > (run?.count ?? 0) { run = (start, band, count) }
-                    start = band + 1
+                    if let start, count > (run?.count ?? 0) { run = (start, end, count) }
+                    start = nil
                     count = 0
                 } else if (scores[band] ?? 0) >= 0.6 {
+                    if start == nil { start = band }
+                    end = band + 1
                     count += 1
                 }
             }
@@ -344,7 +348,10 @@ public struct ScrollStitcher {
             let shifted = inside && ha[y + dy] == hb[y].0
             let still = ha[y] == hb[y].0
             if hb[y].1 && (shifted == still || !inside) { return nil }
-            return still && !shifted
+            // After a small scroll, a row can equal the one next to it: it matches both ways
+            // and could be either.
+            if still && shifted { return nil }
+            return still
         }
         // The most common color of the moving part: its background.
         var counts: [UInt32: Int] = [:]
@@ -388,20 +395,36 @@ public struct ScrollStitcher {
             }
             return (Double(still) / Double(max(1, rows.count)), Double(moved) / Double(max(1, rows.count)))
         }
-        // A row or two that do not scroll cleanly, such as a border drawn over the content,
-        // must not make a plain margin look still.
-        func isMoving(_ x: Int) -> Bool { let s = shares(x); return s.moved >= 0.9 && s.moved + 0.02 >= s.still }
+        // Growing, a column joins when it moves and holds nothing that stays in place: a
+        // row or two that do not scroll cleanly, such as a border drawn over the content,
+        // are allowed; the text at the edge of a still column next to it is not.
+        func isMoving(_ x: Int) -> Bool {
+            var still = 0, moved = 0
+            for y in rows {
+                let v = b[x, y], here = v == a[x, y], shifted = v == a[x, y + dy]
+                if here && !shifted { still += 1 }
+                if shifted && !here { moved += 1 }
+            }
+            return shares(x).moved >= 0.9 && (still <= 2 || still <= moved) && !border(x)
+        }
+        // A column of one color that is not the background, such as the line between two
+        // panes, ends the part.
+        func border(_ x: Int) -> Bool {
+            guard let first = rows.first else { return false }
+            let v = b[x, first]
+            return v != background && rows.allSatisfy { b[x, $0] == v }
+        }
         // Shrink past every column that does not clearly move by `dy` (still, plain, or
         // moving by another amount), then grow back over plain and moving ones: a plain
         // margin goes with the moving part only when it touches it.
-        // The bands already decided the part; the pixels only adjust each edge, by at most
-        // one band either way.
+        // The bands already decided the part; the pixels adjust each edge, by at most one
+        // band inward and four outward, over plain margins the bands could not decide.
         func movesClearly(_ x: Int) -> Bool { let s = shares(x); return s.moved >= 0.7 && s.moved > s.still }
         let (b0, b1) = (x0, x1)
         while x0 < min(b0 + bw, x1 - 1) && !movesClearly(x0) { x0 += 1 }
         while x1 > max(b1 - bw, x0 + 1) && !movesClearly(x1 - 1) { x1 -= 1 }
-        while x0 > max(0, b0 - bw) && isMoving(x0 - 1) { x0 -= 1 }
-        while x1 < min(w, b1 + bw) && isMoving(x1) { x1 += 1 }
+        while x0 > max(0, b0 - 4 * bw) && isMoving(x0 - 1) { x0 -= 1 }
+        while x1 < min(w, b1 + 4 * bw) && isMoving(x1) { x1 += 1 }
         #if DEBUG
         debugNote = "dy=\(dy) bands=\(moving.map { $0 ? "1" : "0" }.joined()) rows=\(rows.count) " +
             (x1..<min(w, x1 + 4)).map { "x\($0):\(shares($0))" }.joined(separator: " ")
