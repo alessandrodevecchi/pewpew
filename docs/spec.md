@@ -36,7 +36,24 @@ Implemented in the first build, ordered by expected use:
 4. **Pin:** keep a capture floating above other windows.
 5. **Capture text:** a shortcut (default `⌥⇧⌘2`) selects an area and copies its text without showing a preview.
 
-Out of scope for now: scrolling capture, screen recording, cloud upload.
+6. **Capture scrolling:** a shortcut (default `⌥⇧⌘3`) selects an area that the user then scrolls. See below.
+
+Out of scope for now: screen recording, cloud upload.
+
+## Scrolling capture
+
+The menu item "Capture Scrolling" and its shortcut capture an area taller than the screen, such as a chat conversation, in any app. The browser extension keeps its own page capture.
+
+The flow, in order:
+
+1. The user drags out the area over a dimmed screen. Esc cancels. The app that was in front gets the focus back.
+2. A ring marks the area and a bar below it shows the height captured so far, with Cancel and Done. Neither is part of the capture, and scrolling goes through the ring to the app.
+3. The user scrolls the area with the trackpad or the wheel, down or up. PewPew never scrolls or moves the pointer: it needs only the Screen Recording permission.
+4. Done, or the shortcut again, ends the capture. The joined image goes through the usual "after capture" actions, as an area capture does.
+
+**Joining.** The area is captured several times a second with ScreenCaptureKit, without the pointer. Each frame is compared with the last frame that matched, row by row: the scroll offset is the one where most rows with content are equal. A hover highlight or the scrollbar changes some rows without breaking the match. Only rows not yet seen are added, so scrolling back adds nothing.
+
+**Limits.** A scroll larger than the area between two frames cannot be matched: the bar asks to scroll back a little, and the next frame that matches continues the image. Parts that stay still inside the area, such as a header, are not removed. The image stops at 30,000 pixels in height. The macOS scrollbar, shown while scrolling, can leave marks at the right edge of the area.
 
 ## Combine captures
 

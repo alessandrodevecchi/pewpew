@@ -29,6 +29,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var windowHotkey: Hotkey?
     public var textHotkey: Hotkey?
     public var sendLatestHotkey: Hotkey?
+    public var scrollHotkey: Hotkey?
     /// Folder for "Save". `~` is expanded when used.
     public var saveFolder: String
     /// Days a temporary capture is kept. 0 keeps captures forever.
@@ -64,6 +65,7 @@ public struct Settings: Codable, Equatable, Sendable {
         windowHotkey: .defaultWindowCapture,
         textHotkey: .defaultTextCapture,
         sendLatestHotkey: .defaultSendLatest,
+        scrollHotkey: .defaultScrollCapture,
         saveFolder: "~/Pictures/Screenshots",
         retentionDays: 7,
         previewCorner: .bottomLeft,
@@ -85,7 +87,7 @@ public struct Settings: Codable, Equatable, Sendable {
 
     public init(
         areaHotkey: Hotkey?, windowHotkey: Hotkey?, textHotkey: Hotkey?, sendLatestHotkey: Hotkey? = nil,
-        saveFolder: String, retentionDays: Int,
+        scrollHotkey: Hotkey? = nil, saveFolder: String, retentionDays: Int,
         previewCorner: PreviewCorner, autoCloseSeconds: Int, closeAfterDrag: Bool, playSound: Bool,
         previewPlacement: PreviewPlacement = .corner, showPreview: Bool = true, copyAfterCapture: Bool = false,
         saveAfterCapture: Bool = false, openEditorAfterCapture: Bool = false, windowShadow: Bool = true,
@@ -96,6 +98,7 @@ public struct Settings: Codable, Equatable, Sendable {
         self.windowHotkey = windowHotkey
         self.textHotkey = textHotkey
         self.sendLatestHotkey = sendLatestHotkey
+        self.scrollHotkey = scrollHotkey
         self.saveFolder = saveFolder
         self.retentionDays = retentionDays
         self.previewCorner = previewCorner
@@ -129,6 +132,7 @@ public struct Settings: Codable, Equatable, Sendable {
         windowHotkey = try hotkey(.windowHotkey, d.windowHotkey)
         textHotkey = try hotkey(.textHotkey, d.textHotkey)
         sendLatestHotkey = try hotkey(.sendLatestHotkey, d.sendLatestHotkey)
+        scrollHotkey = try hotkey(.scrollHotkey, d.scrollHotkey)
         saveFolder = try c.decodeIfPresent(String.self, forKey: .saveFolder) ?? d.saveFolder
         retentionDays = try c.decodeIfPresent(Int.self, forKey: .retentionDays) ?? d.retentionDays
         previewCorner = try c.decodeIfPresent(PreviewCorner.self, forKey: .previewCorner) ?? d.previewCorner
@@ -150,7 +154,7 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case areaHotkey, windowHotkey, textHotkey, sendLatestHotkey, saveFolder, retentionDays, previewCorner
+        case areaHotkey, windowHotkey, textHotkey, sendLatestHotkey, scrollHotkey, saveFolder, retentionDays, previewCorner
         case autoCloseSeconds, closeAfterDrag, playSound, previewPlacement, showPreview, copyAfterCapture
         case saveAfterCapture, openEditorAfterCapture, windowShadow, ocrJoinLines, theme, sendAnimation, pinScreenEffect, pinSlim
     }
@@ -163,6 +167,7 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(windowHotkey, forKey: .windowHotkey)
         try c.encode(textHotkey, forKey: .textHotkey)
         try c.encode(sendLatestHotkey, forKey: .sendLatestHotkey)
+        try c.encode(scrollHotkey, forKey: .scrollHotkey)
         try c.encode(saveFolder, forKey: .saveFolder)
         try c.encode(retentionDays, forKey: .retentionDays)
         try c.encode(previewCorner, forKey: .previewCorner)

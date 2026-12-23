@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windowHotkey: GlobalHotkey!
     private var textHotkey: GlobalHotkey!
     private var sendHotkey: GlobalHotkey!
+    private var scrollHotkey: GlobalHotkey!
+    private var scrollCapture: ScrollCapture?
     private var settingsWindow: SettingsWindowController?
     private var settingsCloseObserver: NSObjectProtocol?
     private var hotkeyProblems: [String] = []
@@ -70,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowHotkey = GlobalHotkey(id: 2) { [weak self] in self?.capture(.window) }
         textHotkey = GlobalHotkey(id: 3) { [weak self] in self?.capture(.area, thenCopyText: true) }
         sendHotkey = GlobalHotkey(id: 4) { [weak self] in self?.sendLatest() }
+        scrollHotkey = GlobalHotkey(id: 5) { [weak self] in self?.captureScrolling() }
         registerHotkeys()
 
         // Element captures from the Chrome extension, saved by `ChromeHost`. Only files in
@@ -127,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Capture Area", settings.areaHotkey, #selector(captureArea))
         add("Capture Window", settings.windowHotkey, #selector(captureWindow))
         add("Capture Text", settings.textHotkey, #selector(captureText))
+        add("Capture Scrolling", settings.scrollHotkey, #selector(captureScrolling))
         if HerdrSender.isAvailable {
             add("Send Latest to Herdr", settings.sendLatestHotkey, #selector(sendLatestTapped))
         }
@@ -160,6 +164,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func captureArea() { capture(.area) }
     @objc private func captureWindow() { capture(.window) }
     @objc private func captureText() { capture(.area, thenCopyText: true) }
+
+    /// Select an area, then scroll it: the frames are joined into one tall capture.
+    @objc private func captureScrolling() {
+        // The shortcut again ends a scrolling capture in progress.
+        if let scrollCapture { return scrollCapture.finish() }
+        guard !capturing else { return }
+        capturing = true
+        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        let url = store.newCaptureURL()
+        let session = ScrollCapture(url: url)
+        scrollCapture = session
+        session.start { [weak self] result in
+            guard let self else { return }
+            self.capturing = false
+            self.scrollCapture = nil
+            if let result { self.afterCapture(result, endedAt: NSEvent.mouseLocation) }
+        }
+    }
 
     /// `thenCopyText`: recognize the text and copy it instead of showing a preview.
     private func capture(_ mode: CaptureMode, thenCopyText: Bool = false) {
@@ -311,6 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func apply(_ new: Settings) {
         let hotkeysChanged = new.areaHotkey != settings.areaHotkey || new.windowHotkey != settings.windowHotkey
             || new.textHotkey != settings.textHotkey || new.sendLatestHotkey != settings.sendLatestHotkey
+            || new.scrollHotkey != settings.scrollHotkey
         let cornerChanged = new.previewCorner != settings.previewCorner || new.previewPlacement != settings.previewPlacement
         settings = new
         settingsStore.save(new)
@@ -330,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pairs: [(GlobalHotkey, Hotkey?)] = [
             (areaHotkey, settings.areaHotkey), (windowHotkey, settings.windowHotkey),
             (textHotkey, settings.textHotkey), (sendHotkey, settings.sendLatestHotkey),
+            (scrollHotkey, settings.scrollHotkey),
         ]
         for (hotkey, key) in pairs {
             guard let key else {

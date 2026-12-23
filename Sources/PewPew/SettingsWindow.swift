@@ -166,6 +166,7 @@ final class SettingsWindowController: NSWindowController {
         let window = hotkeyRow(settings.windowHotkey) { $0.windowHotkey = $1 }
         let text = hotkeyRow(settings.textHotkey) { $0.textHotkey = $1 }
         let send = hotkeyRow(settings.sendLatestHotkey) { $0.sendLatestHotkey = $1 }
+        let scroll = hotkeyRow(settings.scrollHotkey) { $0.scrollHotkey = $1 }
 
         folderLabel.stringValue = settings.saveFolder
         let folderRow = NSStackView(views: [folderLabel, push("Choose…", #selector(chooseFolder))])
@@ -239,7 +240,8 @@ final class SettingsWindowController: NSWindowController {
                 return column
             }
             let shortcutsCard = ChromeCardView(heading: "Shortcuts", views: [rows([
-                ("Capture area", area), ("Capture window", window), ("Capture text (OCR)", text), ("Send latest to Herdr", send),
+                ("Capture area", area), ("Capture window", window), ("Capture text (OCR)", text),
+                ("Capture scrolling", scroll), ("Send latest to Herdr", send),
             ])])
             shortcutsCard.stretchLast()
             let optionsCard = ChromeCardView(heading: "Options", views: [spread([sound, shadow, joinLines, login])])
@@ -279,6 +281,7 @@ final class SettingsWindowController: NSWindowController {
                 [label("Capture area"), area],
                 [label("Capture window"), window],
                 [label("Capture text (OCR)"), text],
+                [label("Capture scrolling"), scroll],
                 [label("Send latest to Herdr"), send],
                 [label("After capture"), afterRow],
                 [label("Save to"), folderRow],
@@ -294,7 +297,7 @@ final class SettingsWindowController: NSWindowController {
             grid.column(at: 0).xPlacement = .trailing
             grid.rowAlignment = .firstBaseline
             // Groups: shortcuts, after capture, storage, previews, other options.
-            for row in [2, 6, 7, 9, 12] { grid.row(at: row).topPadding = 10 }
+            for row in [2, 7, 8, 10, 13] { grid.row(at: row).topPadding = 10 }
             grid.rowSpacing = 12
             grid.columnSpacing = 10
             stack = NSStackView(views: [grid, statusLabel])
