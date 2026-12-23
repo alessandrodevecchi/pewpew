@@ -8,8 +8,28 @@ import PewPewCore
 /// result goes to `out.png` and a log of every frame to `out.png.log`.
 @MainActor
 enum DebugScrollTest {
+    /// `--scroll-replay <frames-dir> <out.png>`: joins frames written by `--record-frames`
+    /// again, with the stitcher as it is now, and prints a line per frame.
+    static func replay(_ dir: URL, to out: URL) {
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasPrefix("frame-") && $0.hasSuffix(".png") }.sorted()
+        var stitcher = ScrollStitcher()
+        for (n, name) in files.enumerated() {
+            guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent(name) as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
+            let step = stitcher.add(image)
+            print("\(n) \(step) height=\(stitcher.height) other=\(stitcher.otherColumnMoved) area=\(String(describing: stitcher.area)) \(ScrollStitcher.debugNote)")
+        }
+        if let image = stitcher.image() { try? ImageComposer.writePNG(image, to: out, dpi: 72) }
+        print("replayed \(files.count) frames -> \(out.path)")
+    }
+
     static func runIfRequested() -> Bool {
         let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--scroll-replay"), args.count > i + 2 {
+            replay(URL(fileURLWithPath: args[i + 1], isDirectory: true), to: URL(fileURLWithPath: args[i + 2]))
+            return true
+        }
         guard let i = args.firstIndex(of: "--scroll-test"), args.count > i + 1 else { return false }
         let out = URL(fileURLWithPath: args[i + 1])
         let step = args.count > i + 2 ? CGFloat(Double(args[i + 2]) ?? 70) : 70

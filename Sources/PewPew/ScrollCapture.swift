@@ -23,6 +23,18 @@ final class ScrollCapture {
     #if DEBUG
     var debugLog: [String] = []
     let debugStart = Date()
+    /// `--record-frames <dir>`: every frame is also written there, to replay it later
+    /// with `--scroll-replay`.
+    private let recordDir: URL? = {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--record-frames"), args.count > i + 1 else { return nil }
+        let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            .appendingPathComponent(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-"))
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+    private var recorded = 0
+    private let recordQueue = DispatchQueue(label: "dev.pewpew.record-frames")
     #endif
 
     init(url: URL) {
@@ -95,6 +107,12 @@ final class ScrollCapture {
                 next = Task { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
                 #if DEBUG
                 let started = Date()
+                if let recordDir {
+                    let file = recordDir.appendingPathComponent(String(format: "frame-%05d.png", recorded))
+                    recorded += 1
+                    nonisolated(unsafe) let frame = image
+                    recordQueue.async { try? ImageComposer.writePNG(frame, to: file, dpi: 72) }
+                }
                 #endif
                 let step = stitcher.add(image)
                 #if DEBUG
@@ -114,6 +132,12 @@ final class ScrollCapture {
                 finishing = false
             }
         }
+        #if DEBUG
+        if let recordDir {
+            let log = (["scale=\(scale)"] + debugLog).joined(separator: "\n")
+            recordQueue.async { try? log.write(to: recordDir.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8) }
+        }
+        #endif
         guard finishing, let image = stitcher.image() else { return end(nil) }
         do {
             try ImageComposer.writePNG(image, to: url, dpi: 72 * scale)
