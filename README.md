@@ -6,7 +6,7 @@ PewPew is a tiny macOS menu bar app for people who talk to coding agents all day
 
 <p align="center"><img src="docs/images/send.jpg" alt="A capture flying to the Herdr agent as a laser shot" width="720"></p>
 
-Captures stay on your Mac, in `~/Library/Caches`, outside any app sandbox. Agents running in a terminal can read the path they get, without Full Disk Access. No account, no cloud, no telemetry, and the whole app weighs less than 1 MB.
+Captures stay on your Mac, in `~/Library/Caches`, outside any app sandbox. Agents running in a terminal can read the path they get, without Full Disk Access. No account, no cloud, no telemetry, and the whole app weighs about 1 MB.
 
 **Status:** first working build, under manual testing.
 
